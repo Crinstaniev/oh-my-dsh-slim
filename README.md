@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**Cost-aware fork · 0.9.0-cost.3 · based on Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.4 · Cost-aware fork · based on Slim 0.8.10**
 
 **Role models:** Open the Slim settings card, select a delegation configuration and choose a provider, model and supported reasoning effort for each role. Save the edited roles together. The provider/model lists come from the live host catalog; discovery is not an authorization grant. These bindings apply to regular role delegation, not the main session or category-based plan routing.
 
@@ -108,9 +108,9 @@ retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
 - **The model follows the session's main model by default** (0.8.5): no provider/model is shipped.
   Picking a model in the card pins that role; the first dropdown entry, "Inherit session model",
   switches it back. `provider` and `model` must be configured as a pair — half a route is ignored
-  and inherits instead. Following re-reads the main conversation's current configuration on every
-  request, so switching a role back to inherit (or changing the main model) applies to the next
-  delegation without starting a new session. Real model calls require the relevant provider
+  and inherits instead. Each new delegation reads the role route before the host prepares the child's
+  first model step. Switching a role back to inherit applies to new children; it does not
+  migrate a running child from one model to another. Real model calls require the relevant provider
   credentials.
 - **Effort follows the session by default too**: no level is shipped; picking one in the card is an
   override. An override the next main model does not declare never fails the delegation — it falls
@@ -302,9 +302,7 @@ Both named legacy configurations and compact role overrides remain accepted:
 - Effort tokens are shape-checked, not limited to the shipped `off`/`low`/`high`/`max` vocabulary.
   Delegation checks model metadata when changing effort and reports mismatches; metadata lookup
   failure retains the upstream fail-open behavior. `none` preserves the host-resolved effort.
-- Model, effort and temperature are re-read on delegated requests: saving the card reroutes the
-  next child request, so a model change applies to the current conversation. Token budget and role
-  toggles still apply to new sessions. This does not make plugin installation live.
+- After changing a role model, dispatch a new child rather than resuming an existing child to switch models. DSH rc.5 fixes provider/model at step preparation. Installing new plugin code still requires a host restart.
 
 ## Official, role-scoped MCP restored
 

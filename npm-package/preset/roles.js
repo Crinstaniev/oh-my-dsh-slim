@@ -31,6 +31,7 @@
 // owns. Service identity is preserved by forwarding ordinary property reads to
 // the real runtime instance (so \`this\` inside the called method is the real one).
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { hostImport } from './bridge.js';
 import { patchRoleTool, patchRoleSection } from './role-wording.js';
 import { loadConfig, roleDefaults, bindProfileContext } from './config.js';
@@ -349,7 +350,8 @@ export function isSubagent(agent) {
  */
 export function stockConfig(config, context) {
   const { definition, ...rest } = config ?? {};
-  const agentOptions = Object.keys(context.agentOptions).length > 0 ? context.agentOptions : rest.agentOptions;
+  const agentOptions = Object.keys(context.agentOptions).length > 0 ? context.agentOptions : undefined;
+  delete rest.agentOptions;
   return {
     ...rest,
     // The tool name is the whole point of a role row: without it the stock
@@ -394,16 +396,10 @@ export function resolveRole(config, ctx) {
       '; a route needs both, so this role inherits the session model instead',
     );
   }
-  // The host preflights `agentOptions` (route + effort) BEFORE it creates the
-  // child, and rejects a level the effective model does not declare. On an
-  // inherited route the effective model is the session's main model — which can
-  // change between sessions — so forwarding the role's effort here would make a
-  // new main model without that level REJECT the delegation before the
-  // request-time fallback in subagent-roles can run. A pinned route keeps the
-  // spawn-time effort (the card gates it against that exact model); an
-  // inherited route leaves the child on the session's own effort, and
-  // subagent-roles applies the role's level per request when the model supports
-  // it. `effort` stays an adapter-owned token, never a baked-in vocabulary.
+  // A pinned role is preflighted by the host against that exact model. For
+  // inherited roles, defer the effort decision until execute knows the parent.
+  // Legacy hosts also support request-time effort controls; modern ones freeze
+  // effort during step preparation. Effort ids belong to the adapter.
   const effort = roleConfig.effort ?? shipped.effort ?? config.agentOptions?.reasoningEffort;
   if (routed && text(effort) && effort !== 'none') agentOptions.reasoningEffort = effort;
   // maxTokens is a route capability as well (the host's AgentOptions are
@@ -422,6 +418,7 @@ export function resolveRole(config, ctx) {
     description: text(definition.description) ? definition.description : row.description,
     enabled: roleEnabled(config, roleConfig, shipped),
     persona,
+    effort,
     agentOptions,
     toolFilter,
     mcps: roleConfig.mcps ?? [],
@@ -493,7 +490,7 @@ export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
           return args.description.startsWith(prefix) ? args : { ...args, description: prefix + args.description };
         };
         return Reflect.apply(target.register, target, [{ ...patched,
-          execute: (args, exec) => tool.execute(withRoleLabel(args), exec),
+          execute: (args, exec) => wanted.execute ? wanted.execute(tool, withRoleLabel(args), exec) : tool.execute(withRoleLabel(args), exec),
         }]);
       };
     },
@@ -536,6 +533,60 @@ export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
   });
 }
 
+// Native tool defaults are trusted by the host, unlike model-facing selector
+// arguments. A role pin must still respect the calling Session's first durable
+// policy (including inherited history); without one only the parent is allowed.
+function authorizeRolePin(parent, options) {
+  const session = parent?.session;
+  const events = session?.snapshotEvents?.(0) ?? session?.events;
+  if (!Array.isArray(events)) throw new Error('Cannot verify Session model-selection policy for role pin');
+  const policy = events.find(event => event?.type === 'subagent/model-selection-policy');
+  const allowed = policy ? policy.data?.allowedModels : [session.requestHeader?.()?.config ?? parent.options];
+  if (!Array.isArray(allowed) || !allowed.every(pair => text(pair?.provider) && text(pair?.model)) ||
+      !allowed.some(pair => pair.provider === options.provider && pair.model === options.model)) {
+    throw new Error('Role route "' + options.provider + '/' + options.model + '" is not allowed for this Session');
+  }
+}
+
+// The stock plugin closes over one config shared by concurrent delegations.
+// Give each execution its own immutable selection, including explicit omission
+// after an edit back to inherit. Never enable or synthesize selector arguments.
+export function liveRoleDefaults(role, ctx) {
+  const calls = new AsyncLocalStorage();
+  const stock = { ...role.stock, get agentOptions() {
+    const invocation = calls.getStore();
+    return invocation ? invocation.agentOptions : role.stock.agentOptions;
+  } };
+  return { stock, async execute(tool, args, exec) {
+    for (const field of ['provider', 'model', 'reasoning_effort']) {
+      if (args[field] !== undefined && !Object.hasOwn(tool.parameters, field)) throw new Error('Child model selection is disabled for this tool');
+    }
+    const current = resolveRole(role.config, ctx);
+    if (!current.enabled) throw new Error('Role "' + role.roleId + '" is disabled');
+    let options = current.stock.agentOptions;
+    if (options) {
+      authorizeRolePin(exec.agent, options);
+      if (ctx.get('subagents')?.getProvider(stock.provider)?.capabilities?.agentOptions !== true) {
+        throw new Error('Subagent provider does not support role model selection');
+      }
+      if ((args.provider !== undefined && args.provider !== options.provider) ||
+          (args.model !== undefined && args.model !== options.model)) throw new Error('Caller route conflicts with configured role pin');
+    } else if (typeof exec.agent?.model?.select === 'function' && text(current.effort) && current.effort !== 'none' &&
+        args.provider === undefined && args.model === undefined && args.reasoning_effort === undefined) {
+      // Inherit natively unless a compatible role effort can be applied before
+      // preparation. Supplying effort alone can engage backend route defaults;
+      // don't turn an inherited call into a different provider/model that way.
+      const backend = ctx.get('subagents')?.getProvider(stock.provider);
+      const parent = exec.agent.session?.requestHeader?.()?.config ?? exec.agent.options;
+      if (backend?.capabilities?.agentOptions && !backend.agentRouteDefaults && text(parent?.provider) && text(parent?.model)) {
+        const info = await ctx.get('llm').resolveModelInfo(parent.provider, parent.model, exec.signal);
+        if (info.reasoning?.efforts?.some(entry => entry.id === current.effort)) options = { reasoningEffort: current.effort };
+      }
+    }
+    return calls.run({ agentOptions: options }, () => tool.execute(args, exec));
+  } };
+}
+
 /** Import the host's own tool-subagent implementation through the host loader. */
 async function loadStock(ctx) {
   const host = await hostImport(ctx, '@deepseek-ai/dsh-tool-subagent');
@@ -570,9 +621,10 @@ export function createRolePlugin(rawConfig) {
         name: stock.name,
         inject: stock.inject,
         apply(stockCtx) {
-          const scoped = patchedContext(stockCtx, seen, role);
-          if (isClass(stock)) return new stock(scoped, role.stock);
-          return stock.apply(scoped, role.stock, undefined);
+          const live = liveRoleDefaults(role, ctx);
+          const scoped = patchedContext(stockCtx, seen, { ...role, execute: live.execute });
+          if (isClass(stock)) return new stock(scoped, live.stock);
+          return stock.apply(scoped, live.stock, undefined);
         },
       });
       if (text(rawConfig.definition?.advertisement)) {

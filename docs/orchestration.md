@@ -45,6 +45,8 @@ Role 管职责和工具权限，Category 管工作类型，Profile 管实际请�
 node npm-package/preset/task-report.mjs /absolute/path/to/parent-session.jsonl
 ~~~
 
+**普通角色故障排查（DSH 0.2.2-rc.5）：** 主会话收到 `started subagent` 只说明子会话已创建，不代表模型已回答。等待终态通知；若出现 `agent/request proposed … after step preparation fixed …`，对照子会话的 subagent/descriptor、assistant/message 的模型来源以及 turn/end 的失败原因。模型不同且没有 assistant/message，是准备阶段失败，不是 Worker 把任务做错，也不是 Council 未启用。升级本插件、重启宿主并派发新的子代理；不要指望续聊旧子代理可以换绑模型。不需要为此放开授权或更换主模型。先用一个只读小任务验证，再重新派发需要写文件的任务。
+
 **如何解读结果：** completed 是执行结束，verified 表示额外的验收通过；两者不同。没有独立验收的只读结果不应算作用户接受。子代理自己报告通过不触发自动升级；只在启用了 retryCapability、独立审查给出能力不足的证据且任务可安全重放时，允许一次只读 Frontier 重试。已写过文件的任务必须重新规划。普通 writer 采用独立的 Economy 审查，高风险任务要求实际 Frontier 路由。若宿主没有不可篡改的测试命令及最终树证明，不把渲染后的 shell 文本当作确定性验收凭据。
 
 **计量范围：** toolWallMs 是一次计划工具调用的墙钟时间，不含提交前规划和返回后主代理综合。byTier 的 activeModelMs 是各请求耗时之和，并非并行运行的墙钟。定价完整才有估算费用；订阅额度不折算为零元。若多个计划共享一个主模型请求，无法可靠分摊便标为未知。仅靠插件 ledger 无法得到完整会话的 Cost per Accepted Task；整题费用与接受率应使用 benchmark 的独立验收和全程账单。

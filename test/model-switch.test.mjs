@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { bindProfileContext } from '../npm-package/preset/config.js';
+import { liveRoleDefaults, resolveRole } from '../npm-package/preset/roles.js';
 import { apply } from '../npm-package/preset/subagent-roles.js';
 
 const BASE = 'deepseek-official';
@@ -71,37 +73,6 @@ test('an unchanged role route leaves the request untouched', async () => {
   assert.deepEqual(result, resolved);
 });
 
-test('a role switched to follow mid-session returns to the session route', async () => {
-  // The librarian case: the role tool mounted while the role was pinned, so
-  // its spawn options still carry that route. A card edit to "inherit" must
-  // apply to the NEXT request, not only to sessions created later — otherwise
-  // the child keeps running on a model the user already removed.
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1, maxTokens: 48000 };
-  const { result } = await run({
-    profiles: profile({ effort: 'none', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'low' }] }, defaultMaxTokens: 64000 } },
-    resolved,
-    parent: { provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low', maxTokens: 32000 },
-  });
-  assert.equal(result.provider, 'openrouter', 'the session route replaces the stale pin');
-  assert.equal(result.model, 'qwen3-coder');
-  assert.equal(result.reasoningEffort, 'low', 'the session level comes with the route');
-  assert.equal(result.maxTokens, 32000, 'the session cap comes with it too');
-});
-
-test('a followed session reroutes even when the role has its own effort', async () => {
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 48000 };
-  const { result } = await run({
-    profiles: profile({ effort: 'max', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }, { id: 'max' }] } } },
-    resolved,
-    parent: { provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low', maxTokens: 32000 },
-  });
-  assert.equal(result.provider, 'openrouter');
-  assert.equal(result.reasoningEffort, 'max', 'a role level still wins over the session level');
-  assert.equal(result.maxTokens, 32000, 'the cap follows the session regardless');
-});
-
 test('a followed session level change applies without a route change', async () => {
   const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 48000 };
   const { result } = await run({
@@ -135,38 +106,11 @@ test('a followed role keeps its resolved route when the parent is gone', async (
   assert.deepEqual(result, resolved, 'an unreadable parent falls back to the existing route');
 });
 
-test('half a configured route follows the parent instead of pinning half a route', async () => {
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1, maxTokens: 48000 };
-  const { result } = await run({
-    profiles: profile({ model: 'orphan-model', effort: 'none', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'low' }] } } },
-    resolved,
-    parent: { provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low', maxTokens: 32000 },
-  });
-  assert.equal(result.provider, 'openrouter', 'the half route is ignored and the session route applies');
-  assert.equal(result.model, 'qwen3-coder');
-});
-
-test('a followed role keeps the resolved values when the session route cannot be verified', async () => {
-  // A model switch the registrar cannot resolve must not copy the parent's
-  // level or cap onto the route the request will actually run on.
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 48000 };
-  const { result, warnings } = await run({
-    profiles: profileFor('designer', { effort: 'none', temperature: 0.1 }),
-    info: {},
-    resolved,
-    roleId: 'designer',
-    parent: { provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'low', maxTokens: 32000 },
-  });
-  assert.deepEqual(result, resolved, 'no session value travels onto an unverified route');
-  assert.match(warnings.join('\n'), /metadata is unavailable/);
-});
-
 test('a pinned route on another model does not inherit the session cap', async () => {
   // The host copies the parent's maxTokens into the child unconditionally. A
   // pinned route must not wear a cap that belongs to the session's model: the
   // target model has its own limit, so no cap is sent and its default applies.
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 384000 };
+  const resolved = { provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'max', temperature: 0.1, maxTokens: 384000 };
   const { result } = await run({
     profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'none', temperature: 0.1 }),
     info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }] } } },
@@ -188,7 +132,7 @@ test('a pinned route on the session model keeps the session cap', async () => {
 });
 
 test('a pinned route applies its own cap and clamps it to the target model', async () => {
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 384000 };
+  const resolved = { provider: 'openrouter', model: 'qwen3-coder', reasoningEffort: 'max', temperature: 0.1, maxTokens: 384000 };
   const { result } = await run({
     profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'none', temperature: 0.1, maxTokens: 64000 }),
     info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }] }, defaultMaxTokens: 32000 } },
@@ -253,18 +197,6 @@ test('half a configured route never reroutes the child', async () => {
   }
 });
 
-test('a saved route change reroutes the next child request', async () => {
-  const { result } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'max', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }, { id: 'low' }] }, defaultMaxTokens: 32000 } },
-    resolved: { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 128000 },
-  });
-  assert.equal(result.provider, 'openrouter');
-  assert.equal(result.model, 'qwen3-coder');
-  assert.equal('reasoningEffort' in result, false);
-  assert.equal(result.maxTokens, 32000);
-});
-
 test('an unsupported role effort falls back to the session effort, not the model default', async () => {
   // The issue-#11 scenario: the role follows the main model and keeps its own
   // effort (oracle = max). A new session runs a main model without "max" — the
@@ -290,26 +222,6 @@ test('a session effort the model cannot take still degrades to the model default
   assert.match(warnings.join('\n'), /using the model default/);
 });
 
-test('an effort the new model offers is carried over', async () => {
-  const { result } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'max', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'max' }, { id: 'high' }] } } },
-    resolved: { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 128000 },
-  });
-  assert.equal(result.reasoningEffort, 'max');
-  assert.equal(result.maxTokens, 128000);
-});
-
-test('an explicit none drops the old route effort instead of forwarding it', async () => {
-  const { result, warnings } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'none', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }] } } },
-    resolved: { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1 },
-  });
-  assert.equal('reasoningEffort' in result, false);
-  assert.equal(warnings.length, 0);
-});
-
 test('the orchestrator request keeps its own model and only gets a temperature floor', async () => {
   const { result } = await run({
     profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'max' }),
@@ -328,67 +240,6 @@ test('an unidentified child keeps the historical fallback and no route override'
   assert.deepEqual(result, { temperature: 0.1, reasoningEffort: 'high' });
 });
 
-test('a fixture without a resolved route does not trigger a model lookup', async () => {
-  const resolved = { temperature: 0.4, reasoningEffort: 'high' };
-  const { result } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'none', temperature: 0.4 }),
-    resolved,
-  });
-  assert.deepEqual(result, resolved);
-});
-
-test('a named profile is reread for every request', async () => {
-  const profiles = { p: { roles: { oracle: { provider: 'openrouter', model: 'route-a', effort: 'none', temperature: 0.1 } } } };
-  const { ctx, handlers } = harness({ profiles, info: {
-    'openrouter/route-a': { provider: 'openrouter', id: 'route-a', name: 'route-a' },
-    'openrouter/route-b': { provider: 'openrouter', id: 'route-b', name: 'route-b' },
-  } });
-  apply(ctx, { profileId: 'p' });
-  const agent = child('oracle');
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 128000 };
-  const first = await handlers[0]({ agent }, async () => resolved);
-  assert.equal(first.model, 'route-a');
-  profiles.p.roles.oracle.model = 'route-b';
-  const second = await handlers[0]({ agent }, async () => resolved);
-  assert.equal(second.model, 'route-b');
-});
-
-test('a configured model whose metadata is unavailable keeps the current route and warns', async () => {
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1 };
-  const { result, warnings } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'max', temperature: 0.1 }),
-    info: {},
-    resolved,
-  });
-  assert.deepEqual(result, resolved);
-  assert.equal(warnings.length, 1);
-  assert.match(warnings[0], /metadata is unavailable; keeping the current route/);
-});
-
-test('a larger output cap on the new model does not raise the old token budget', async () => {
-  const { result } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'high', temperature: 0.1 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }] }, defaultMaxTokens: 256000 } },
-    resolved: { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1, maxTokens: 128000 },
-  });
-  assert.equal(result.maxTokens, 128000);
-});
-
-test('a saved temperature change still applies while the route changes', async () => {
-  const { result } = await run({
-    profiles: profile({ provider: 'openrouter', model: 'qwen3-coder', effort: 'high', temperature: 0.7 }),
-    info: { [QWEN]: { reasoning: { efforts: [{ id: 'high' }] } } },
-    resolved: { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1, maxTokens: 128000 },
-  });
-  assert.equal(result.provider, 'openrouter');
-  assert.equal(result.temperature, 0.7);
-});
-
-// Issue #9, second half: the card gates new saves, but configuration written
-// outside it (an old profile, a hand-edited document, a model whose declaration
-// changed) reaches the first dispatch unchanged. A stored level the mounted
-// model does not offer must degrade to the model default there as well, instead
-// of failing at dispatch with `does not support reasoning effort`.
 test('an unchanged route whose model does not offer the saved effort degrades instead of failing', async () => {
   const resolved = { provider: BASE, model: PRO, reasoningEffort: 'max', temperature: 0.1, maxTokens: 128000 };
   const { result, warnings } = await run({
@@ -437,37 +288,7 @@ test('an unchanged route with unavailable metadata keeps the saved effort', asyn
   assert.match(warnings[0], /metadata is unavailable; keeping the current route/);
 });
 
-// The saved route's metadata can be unavailable while the request still runs on
-// the route the host resolved. The effort must then be judged against that
-// route, because that is where it will actually be sent.
 const profileFor = (roleId, config) => ({ p: { roles: { [roleId]: config } } });
-
-test('a failed target lookup validates the effort against the route that will run', async () => {
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1 };
-  const { result, warnings } = await run({
-    profiles: profileFor('fixer', { provider: 'openrouter', model: 'qwen3-coder', effort: 'high', temperature: 0.1 }),
-    info: { [BASE + '/' + PRO]: { reasoning: { efforts: [{ id: 'low' }] } } },
-    resolved,
-    roleId: 'fixer',
-  });
-  assert.equal(result.provider, BASE, 'without target metadata the request is not rerouted');
-  assert.equal('reasoningEffort' in result, false, 'the saved level is checked against the resolved route');
-  assert.match(warnings.join('\n'), /effort "high" is not offered by "deepseek-official\/deepseek-v4-pro"/,
-    'the warning names the route the request actually runs on');
-  assert.equal(warnings.filter((entry) => /metadata is unavailable/.test(entry)).length, 1,
-    'the silent re-check does not repeat the metadata warning');
-});
-
-test('a failed target lookup keeps a level the resolved route offers', async () => {
-  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'high', temperature: 0.1 };
-  const { result } = await run({
-    profiles: profileFor('fixer', { provider: 'openrouter', model: 'qwen3-coder', effort: 'high', temperature: 0.1 }),
-    info: { [BASE + '/' + PRO]: { reasoning: { efforts: [{ id: 'high' }] } } },
-    resolved,
-    roleId: 'fixer',
-  });
-  assert.deepEqual(result, resolved);
-});
 
 test('a saved effort change applies on an unchanged route', async () => {
   const { result } = await run({
@@ -512,4 +333,64 @@ test('an unsupported effort warns once per role, route and level', async () => {
   assert.equal(first.warnings.length, 1);
   const second = await run({ profiles, info, resolved, roleId: 'librarian' });
   assert.equal(second.warnings.length, 0, 'the same fallback is not reported twice');
+});
+for (const roleId of ['fixer', 'explorer']) {
+  test(roleId + ': reject a stale or missing prepared route; never send on a fallback', async () => {
+    for (const resolved of [{ provider: BASE, model: PRO }, {}]) {
+      await assert.rejects(run({ profiles: profileFor(roleId, { provider: 'openrouter', model: 'qwen3-coder' }),
+        roleId, resolved, info: { [QWEN]: {} } }), /fresh.*delegation/);
+    }
+  });
+}
+
+test('existing inherited child never borrows a different live parent route or its controls', async () => {
+  const resolved = { provider: BASE, model: PRO, maxTokens: 16000, reasoningEffort: 'max', temperature: 0.1 };
+  const { result } = await run({ profiles: profile({ effort: 'none' }), resolved,
+    parent: { provider: 'openrouter', model: 'qwen3-coder', maxTokens: 1000, reasoningEffort: 'low' }, info: { [QWEN]: {} } });
+  assert.deepEqual(result, resolved);
+});
+
+test('live role defaults are isolated per invocation and do not expose the disabled selector', async () => {
+  const pin = { provider: 'baidu-oneapi', model: 'DeepSeek-V4.1-Flash' };
+  const neon = { provider: pin.provider, model: 'Gemini 4 Neon' };
+  const profiles = { p: { roles: { fixer: { ...pin } } } };
+  const ctx = { get(key) {
+    if (key === 'omdsProfiles') return { read: id => profiles[id] };
+    if (key === 'subagents') return { getProvider: () => ({ capabilities: { agentOptions: true } }) };
+    if (key === 'llm') return { resolveModelInfo: async () => ({ reasoning: { efforts: [{ id: 'high' }] } }) };
+  } };
+  bindProfileContext(ctx, 'p');
+  const live = liveRoleDefaults(resolveRole({ definition: { roleId: 'fixer' }, provider: 'spawn' }, ctx), ctx);
+  let policy = [];
+  const exec = { agent: { model: { select() {} }, options: neon, session: {
+    snapshotEvents: from => { assert.equal(from, 0); return policy; }, requestHeader: () => ({ config: neon }),
+  } } };
+  let calls = 0;
+  const tool = { parameters: {}, async execute(args) {
+    calls++; assert.deepEqual(args, {}); await Promise.resolve(); return live.stock.agentOptions;
+  } };
+  await assert.rejects(live.execute(tool, {}, exec), /not allowed/);
+  policy = [{ type: 'subagent/model-selection-policy', data: { allowedModels: [neon] } },
+    { type: 'subagent/model-selection-policy', data: { allowedModels: [pin] } }];
+  await assert.rejects(live.execute(tool, {}, exec), /not allowed/);
+  policy.shift();
+  await assert.rejects(live.execute(tool, pin, exec), /disabled/);
+  assert.equal(calls, 0);
+  const pinned = live.execute(tool, {}, exec);
+  profiles.p.roles.fixer = { effort: 'none' };
+  const inherit = live.execute(tool, {}, exec);
+  profiles.p.roles.fixer = { effort: 'high' };
+  const effort = live.execute(tool, {}, exec);
+  profiles.p.roles.fixer = { effort: 'unavailable' };
+  assert.deepEqual(await Promise.all([pinned, inherit, effort, live.execute(tool, {}, exec)]),
+    [pin, undefined, { reasoningEffort: 'high' }, undefined]);
+  profiles.p.roles.fixer = { ...pin };
+  assert.deepEqual(await live.execute(tool, {}, exec), pin);
+});
+
+test('modern child preserves prepared effort on continuation after a settings edit', async () => {
+  const agent = { ...child('oracle'), model: { select() { assert.fail('too late to select'); } } };
+  const resolved = { provider: BASE, model: PRO, reasoningEffort: 'low' };
+  const { result } = await run({ profiles: profile({ provider: BASE, model: PRO, effort: 'high', temperature: 0.4 }), agent, resolved });
+  assert.deepEqual(result, { ...resolved, temperature: 0.4 });
 });

@@ -1,6 +1,8 @@
 // Opt-in model-switch smoke: boot a real host, mount the production
 // subagent-roles row, and prove that editing the role configuration between two
-// child requests reroutes the second child without restarting the session.
+// child activations applies effort/cap settings on the prepared model.
+// Real role-tool dispatch (including mount-then-edit) is tested separately
+// by scripts/isolated-host-smoke.mjs, through to assistant/message.
 //
 // The request is stopped at the agent/request waterfall before any model call,
 // so this runs without credentials or tokens.
@@ -121,44 +123,45 @@ const log = (...args) => console.log('[model-switch-smoke]', ...args);
           });
           assert.equal(probe.agent.session.header.parentSession, followRootId, 'a child session records its parent');
 
-          const request = async () => {
+          const fixedSelection = typeof parent.model?.select === 'function';
+          const request = async (model, preparedEffort) => {
+            const agentOptions = { provider: 'fake', model, reasoningEffort: preparedEffort };
             const wait = new Promise((done, fail) => {
               const timer = setTimeout(() => fail(new Error('timed out waiting for the child request')), 10000);
               notify = (value) => { clearTimeout(timer); done(value); };
             });
             try {
               await (typeof c.subagents.startActivation === 'function'
-                ? c.subagents.startActivation(activationSpec({ provider: 'spawn', label: 'oracle · smoke', request: { prompt: [{ type: 'text', text: 'smoke' }], parent, maxDepth: 1 }, signal: new AbortController().signal, delivery: 'parent' }))
-                : c.subagents.startContinuable({ provider: 'spawn', label: 'oracle · smoke', request: { prompt: [{ type: 'text', text: 'smoke' }], parent, maxDepth: 1 }, signal: new AbortController().signal }));
+                ? c.subagents.startActivation(activationSpec({ provider: 'spawn', label: 'oracle · smoke', request: { prompt: [{ type: 'text', text: 'smoke' }], parent, agentOptions, maxDepth: 1 }, signal: new AbortController().signal, delivery: 'parent' }))
+                : c.subagents.startContinuable({ provider: 'spawn', label: 'oracle · smoke', request: { prompt: [{ type: 'text', text: 'smoke' }], parent, agentOptions, maxDepth: 1 }, signal: new AbortController().signal }));
             } catch (error) {
               if (!String(error?.message ?? error).includes('MODEL_SWITCH_STOP')) throw error;
             }
             return wait;
           };
 
-          const first = await request();
+          const first = await request('route-a', 'low');
           assert.equal(first.provider, 'fake', 'first child keeps the mounted route provider');
           assert.equal(first.model, 'route-a', 'first child keeps the mounted route model');
-          // The mounted route (resolved by the host before this request) carries
-          // effort "max", which the fake model does not offer: the first child
-          // must run on the model default instead of failing at dispatch.
-          assert.equal(first.effort, undefined, 'an incompatible level is dropped on the first request');
+          // The request probe deliberately prepares low; editing role effort
+          // must not replace that frozen choice inside the rc.5 waterfall.
+          assert.equal(first.effort, 'low', 'a supported prepared effort survives an incompatible configured effort');
           // 0.8.6: a cap above the model's declared default is clamped on the
           // first request too (the fake model declares 4096).
           assert.equal(first.maxTokens, 4096, 'an oversized configured cap is clamped to the model default');
 
           writeRoles('route-b', 'high', 999999);
-          const second = await request();
+          const second = await request('route-b', 'low');
           assert.equal(second.provider, 'fake', 'second child keeps the configured provider');
           assert.equal(second.model, 'route-b', 'a saved route change applies to the next child request');
-          assert.equal(second.effort, 'high', 'a level the new model offers is carried over');
+          assert.equal(second.effort, fixedSelection ? 'low' : 'high', 'a modern host keeps its prepared effort; legacy hosts can apply a supported role effort');
           assert.equal(second.maxTokens, 4096, 'the output cap is clamped to the new model');
 
           writeRoles('route-b', 'max', 999999);
-          const third = await request();
+          const third = await request('route-b', 'low');
           log('observed', JSON.stringify(observed));
           assert.equal(third.model, 'route-b', 'the rerouted model is kept');
-          assert.equal(third.effort, undefined, 'an unsupported effort falls back to the model default');
+          assert.equal(third.effort, 'low', 'a stale effort override does not replace a supported prepared effort');
           assert.equal(third.maxTokens, 4096, 'the clamped cap survives a further edit');
 
           log('MODEL_SWITCH_SMOKE_PASS', JSON.stringify({ first, second, third }));

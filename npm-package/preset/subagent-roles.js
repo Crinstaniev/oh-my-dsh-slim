@@ -1,29 +1,5 @@
-// preset/subagent-roles.js — per-role model parameters for delegated children.
-//
-// DSH 0.2.0 dropped the 0.1.x mechanism this preset used to steer a role's
-// request (an agent option field carried through the delegation request). What
-// survives is the persona the child session persists in its
-// `subagent/descriptor` event, which is written BEFORE the first
-// `agent/request` of that child — so the waterfall can still tell which role
-// is asking and rewrite the resolved route.
-//
-// This row is the 0.2.0 successor of the 0.1.x `effort-by-role.js`: one
-// standing listener for all six roles, reading the same configuration file, so
-// role temperature and reasoning effort keep working without a per-role tool
-// fork. Invalid configuration fails visibly, matching the upstream loader;
-// an unidentified child receives the upstream high/0.1 fallback.
-//
-// An effort the mounted model does not offer is the one exception: it degrades
-// (dropped, model default used) with a warning instead of failing the request.
-// The settings card blocks such a value on save, so this path only serves
-// configuration written outside the card — an older profile, a hand-edited
-// document, or a model whose declaration changed. Failing there would turn an
-// upgrade into "the subagent stopped working" with no way to run it.
-//
-// The route is also resolved per request: when the saved role model differs
-// from the one the child inherited at mount, this listener reroutes the
-// child's next request. That is what makes a card edit apply to an existing
-// conversation instead of only to sessions created afterwards.
+// Ordinary children get their route before activation. The request hook may
+// adjust controls on that prepared route, but must never change its identity.
 
 import { loadConfig, bindProfileContext, ROLE_IDS } from './config.js';
 import { isSubagent, roleIdForAgent } from './roles.js';
@@ -97,9 +73,7 @@ function warnEffortFallback(ctx, facts, target, effort, declared, fallback) {
  * agent keeps its latest request header — the same source the host reads when
  * it resolves a child at spawn (`parentAgentOptionsForDelegation`). Re-reading
  * it per request is what makes "follow the session model" survive a main-model
- * switch inside a running conversation: the child's spawn options keep the
- * route that was current when the role tool was mounted, which is exactly the
- * value this function replaces.
+ * switch: only copy controls when the parent still uses the prepared route.
  */
 function parentRoute(ctx, agent) {
   const parentId = agent?.session?.header?.parentSession;
@@ -116,31 +90,6 @@ function parentRoute(ctx, agent) {
     // falling back to the resolved route is the pre-existing behaviour.
     return undefined;
   }
-}
-
-/** Resolve the route this request should use: the role's configured provider
- * AND model when both are present, otherwise the delegating session's current
- * route, otherwise whatever the host already resolved.
- * Half a route (only one of the two) is treated as "no route" for the same
- * reason roles.js omits it: pairing one provider id with another provider's
- * model id would produce a target nobody asked for. Roles ship without a route
- * (issue #11), so following the session is the default path: the parent's live
- * header is what the child would have inherited had it been created now. */
-function targetRoute(configured, resolved, parent) {
-  if (text(configured?.provider) && text(configured?.model)) {
-    return { provider: configured.provider, model: configured.model };
-  }
-  if (text(parent?.provider) && text(parent?.model)) {
-    return { provider: parent.provider, model: parent.model };
-  }
-  return { provider: resolved?.provider, model: resolved?.model };
-}
-
-/** A route change is only meaningful when the host resolved both halves; a
- * fixture without them keeps the historical behaviour. */
-function routeChanged(target, resolved) {
-  if (!text(resolved?.provider) || !text(resolved?.model)) return false;
-  return target.provider !== resolved.provider || target.model !== resolved.model;
 }
 
 /** Model metadata for the route a role is configured to use. Metadata lookup is
@@ -177,25 +126,6 @@ function declaredEfforts(info) {
   return efforts.map((entry) => String(entry?.id));
 }
 
-/**
- * The config this role's request needs. Role temperature overrides inherited
- * temperature, configured effort overrides inherited effort, and `none` leaves
- * the resolved effort untouched on an unchanged route (it is dropped when the
- * model is rerouted, because the effort belonged to the old model).
- *
- * The model is read from the live configuration on every request. A role whose
- * configured route differs from the one resolved at mount (because the user
- * changed the card after the session started) is rerouted here, so saving the
- * card takes effect on the current conversation instead of only the next one.
- *
- * A role WITHOUT a route follows the delegating session, and that route is
- * re-read from the parent's live request header on every request as well. The
- * spawn options alone cannot express "follow": they carry the route that was
- * current when this role tool mounted, so a main-model switch inside a running
- * conversation would silently leave the child on the old model — the same
- * class of staleness the pinned-route reroute above already fixes.
- * @returns the next config, or undefined when the request needs no change.
- */
 async function requestConfig(ctx, payload, resolved) {
   const child = isSubagent(payload?.agent);
   if (!child) {
@@ -206,93 +136,37 @@ async function requestConfig(ctx, payload, resolved) {
   if (binding) return boundRequest(binding, resolved);
   const facts = roleFacts(ctx, payload.agent);
   const configured = facts?.configured;
+  // Modern DSH freezes effort along with the pair when preparing a step.
+  const fixedSelection = typeof payload.agent.model?.select === 'function';
   if (configured === undefined) {
     const patch = {};
-    if (resolved?.reasoningEffort === undefined) patch.reasoningEffort = 'high';
+    if (!fixedSelection && resolved?.reasoningEffort === undefined) patch.reasoningEffort = 'high';
     if (resolved?.temperature === undefined) patch.temperature = 0.1;
     return Object.keys(patch).length === 0 ? undefined : { ...resolved, ...patch };
   }
 
-  // A role without its own route follows the delegating session. The parent's
-  // header is the route this child would inherit if it were created now; the
-  // spawn options are only the mount-time snapshot of the same source.
   const following = !(text(configured.provider) && text(configured.model));
-  // Read the session route for BOTH cases: a pinned role still needs it to
-  // tell the session's output cap apart from a cap that belongs to this model.
+  if (!following && (configured.provider !== resolved?.provider || configured.model !== resolved?.model)) {
+    throw new Error('oh-my-dsh-slim: role "' + facts.roleId + '" requires ' + configured.provider + '/' +
+      configured.model + '; the child prepared ' + resolved?.provider + '/' + resolved?.model + '. Start a fresh role delegation.');
+  }
   const parent = parentRoute(ctx, payload.agent);
-  const target = targetRoute(configured, resolved, parent);
-  const changed = routeChanged(target, resolved);
-  // A pinned route that names a different model than the session must not
-  // inherit the session's output cap: the host copies it unconditionally, and
-  // the target model may have a smaller limit. A cap the role names explicitly
-  // still wins; without one the target model's own default applies.
-  const foreignCap = !following && parent !== undefined
-    && (parent.provider !== target.provider || parent.model !== target.model)
-    && typeof configured.maxTokens !== 'number';
+  const onSessionRoute = parent !== undefined && resolved?.provider === parent.provider && resolved?.model === parent.model;
   const effort = configured.effort;
-  const effortRequested = text(effort) && effort !== 'none';
-  // Metadata answers two questions: whether the saved route differs from the
-  // one the host resolved (reroute), and whether the saved effort is one that
-  // route offers. A failed lookup is advisory for both — it must not break a
-  // request that can still run.
-  const info = changed || effortRequested ? await resolveRoute(ctx, target, facts) : undefined;
-  // A route whose metadata cannot be read is not rerouted: breaking a request
-  // that still has a working route is worse than leaving the live
-  // configuration unapplied for this request.
-  const reroute = changed && info !== undefined;
-  // The session values may only travel with the session route. When the target
-  // lookup fails, the request stays on the route the host resolved, and copying
-  // the parent's level or cap onto another model is exactly the kind of
-  // mismatch this row exists to prevent.
-  const onSessionRoute = parent !== undefined && (!changed || reroute);
-  // An explicit cap on an already-mounted pinned route still has to respect the
-  // model's declared default; the first request of a session never takes the
-  // reroute branch, so it needs its own (silent, fail-open) lookup.
-  const capInfo = !following && !changed && typeof configured.maxTokens === 'number' && info === undefined
-    ? await resolveRoute(ctx, target, facts, true)
-    : info;
+  const effortRequested = !fixedSelection && text(effort) && effort !== 'none';
+  const roleCap = !following && typeof configured.maxTokens === 'number' ? configured.maxTokens : undefined;
+  const effortInfo = effortRequested || roleCap !== undefined ? await resolveRoute(ctx, resolved, facts, !effortRequested) : undefined;
   const patch = {};
   let dropEffort = false;
-  let dropMaxTokens = foreignCap && resolved?.maxTokens !== undefined;
-
-  if (reroute) {
-    patch.provider = target.provider;
-    patch.model = target.model;
-    if (!foreignCap) {
-      // A pinned role's own cap is authoritative; anything larger than the
-      // target model's declared default is clamped.
-      const modelCap = typeof capInfo?.defaultMaxTokens === 'number' ? capInfo.defaultMaxTokens : undefined;
-      const roleCap = typeof configured.maxTokens === 'number' ? configured.maxTokens : undefined;
-      const cap = roleCap === undefined
-        ? (typeof resolved?.maxTokens === 'number' && modelCap !== undefined ? Math.min(resolved.maxTokens, modelCap) : undefined)
-        : (modelCap === undefined ? roleCap : Math.min(roleCap, modelCap));
-      if (cap !== undefined && cap !== resolved?.maxTokens) patch.maxTokens = cap;
-    }
-  } else if (!following && typeof configured.maxTokens === 'number') {
-    // First request of a pinned role: the cap came from the role itself at
-    // mount, so nothing would ever clamp it. Honour the model's declared
-    // default here too (fail-open when the lookup is unavailable).
-    const modelCap = typeof capInfo?.defaultMaxTokens === 'number' ? capInfo.defaultMaxTokens : undefined;
-    if (modelCap !== undefined && configured.maxTokens > modelCap) patch.maxTokens = modelCap;
+  let dropMaxTokens = !following && parent !== undefined && !onSessionRoute && roleCap === undefined && resolved?.maxTokens !== undefined;
+  if (roleCap !== undefined) {
+    const cap = Math.min(roleCap, effortInfo?.defaultMaxTokens ?? roleCap);
+    if (cap !== resolved?.maxTokens) patch.maxTokens = cap;
   }
-
-  // The effort lands on the route the request will actually run on: the
-  // rerouted target when the reroute is possible, otherwise the route the host
-  // already resolved (a failed target lookup leaves the request where it was).
-  // The second lookup is silent — the first one already reported the outage.
-  const effortRoute = !effortRequested
-    ? undefined
-    : reroute || !changed
-      ? target
-      : { provider: resolved?.provider, model: resolved?.model };
-  const effortInfo = effortRoute === undefined || effortRoute === target
-    ? info
-    : await resolveRoute(ctx, effortRoute, facts, true);
 
   if (effortRequested) {
     // `effortInfo === undefined` means the lookup failed: keep the saved level
-    // and let the host judge it (fail-open, matching the reroute decision
-    // above). Metadata without declared efforts means the model has no effort
+    // and let the legacy host judge it. Metadata without declared efforts means the model has no effort
     // control, so no explicit level is supported.
     const declared = declaredEfforts(effortInfo);
     const supported = effortInfo === undefined ? undefined : (declared ?? []).includes(effort);
@@ -311,11 +185,11 @@ async function requestConfig(ctx, payload, resolved) {
         ? inherited
         : undefined;
       if (fallback === undefined) dropEffort = true;
-      warnEffortFallback(ctx, facts, effortRoute, effort, declared ?? [], fallback);
+      warnEffortFallback(ctx, facts, resolved, effort, declared ?? [], fallback);
     } else if (effort !== resolved?.reasoningEffort) {
       patch.reasoningEffort = effort;
     }
-  } else if (following && onSessionRoute) {
+  } else if (!fixedSelection && following && onSessionRoute) {
     // No role level: inherit the session's level verbatim. The parent header
     // is what the main model actually sends, so the value is supported by
     // construction — unlike the spawn snapshot, which can belong to a model
@@ -325,10 +199,6 @@ async function requestConfig(ctx, payload, resolved) {
     } else if (resolved?.reasoningEffort !== undefined) {
       dropEffort = true;
     }
-  } else if (reroute) {
-    // The inherited effort belonged to the old route; keeping it is what
-    // breaks a switch to a model with a different effort vocabulary.
-    dropEffort = true;
   }
 
   // The output cap follows the same rule: a followed session carries the
