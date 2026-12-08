@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.9.0-cost.4';
+    const VERSION = '0.9.0-cost.5';
     const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
     const COUNCIL_ROLE_ID = 'council';
     const COUNCIL_ROLE_IDS = [...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
     const MIN_COUNCIL_SEATS = 2;
-    const ROLE_IDS = [...UPSTREAM_ROLE_IDS, ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
+    const ROLE_IDS = [...UPSTREAM_ROLE_IDS, 'relay', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
     const DERIVED_ENABLED_ROLES = new Set([COUNCIL_ROLE_ID]);
     const COUNCIL_DESC_KEYS = {
       'councillor-alpha': 'roleCouncillorAlpha',
@@ -338,6 +338,7 @@ window.__ModuleLoader__.load({
       roleFixer: '代码实现、修复与重构（可写）',
       roleExplorer: '代码库扫描与调研（只读）',
       roleLibrarian: '外部文档检索（context7 / gh_grep）',
+      roleRelay: '远端 exec / put / get（须固定供应商和模型，沿用原生审批）',
       roleObserver: '视觉分析（本版锁定）',
       roleCouncillorAlpha: '议会席位 α（只读评审）',
       roleCouncillorBeta: '议会席位 β（只读评审）',
@@ -445,6 +446,7 @@ window.__ModuleLoader__.load({
       roleFixer: 'Code implementation, fixes, and refactoring (writable)',
       roleExplorer: 'Codebase scan and research (read-only)',
       roleLibrarian: 'External docs (context7 / gh_grep)',
+      roleRelay: 'Remote exec / put / get (native approval; pinned provider and model required)',
       roleObserver: 'Vision analysis (locked this release)',
       roleCouncillorAlpha: 'Council seat alpha (read-only review)',
       roleCouncillorBeta: 'Council seat beta (read-only review)',
@@ -553,7 +555,7 @@ window.__ModuleLoader__.load({
         const routed = typeof provider === 'string' && provider !== ''
           && typeof model === 'string' && model !== '';
         roles[roleId] = {
-          enabled: role.enabled ?? true,
+          enabled: role.enabled ?? (roleId !== 'relay'),
           provider: routed ? provider : undefined,
           model: routed ? model : undefined,
           effort: role.effort,
@@ -1736,7 +1738,7 @@ window.__ModuleLoader__.load({
       const councilWarnings = councilWarningKeys(current).map((key) => t(key));
       // observer is force-disabled (no attachment forwarding yet) and parked
       // last; the Council group takes its previous position above it.
-      const upstreamRows = UPSTREAM_ROLE_IDS.filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
+      const upstreamRows = [...UPSTREAM_ROLE_IDS, 'relay'].filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,

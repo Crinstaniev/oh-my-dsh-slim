@@ -336,6 +336,7 @@ If a task is outside your role, do not attempt partial work. Return a brief reas
 - Do not use cat/head/tail/sed/awk only to read code into context; use read/grep unless a shell pipeline is genuinely the better diagnostic.
 
 If a task is outside your role, do not attempt partial work. Return a brief reason to the orchestrator.`,
+  relay: 'Use slim_relay_exec only for the one parent-authorized exec, put, or get on the named saved machine. The host retains its command policy, path checks and approval cards. Report the native result; if blocked, do not retry or substitute another action. No machine administration.',
   'councillor-alpha': COUNCILLOR_PERSONA,
   'councillor-beta': COUNCILLOR_PERSONA,
   'councillor-gamma': COUNCILLOR_PERSONA,
@@ -350,6 +351,7 @@ export const ROLE_TOOLS = [
   ['explorer', 'tool-subagent-explorer'],
   ['librarian', 'tool-subagent-librarian'],
   ['observer', 'tool-subagent-observer'],
+  ['relay', 'tool-subagent-relay'],
   ['councillor-alpha', 'tool-subagent-councillor-alpha'],
   ['councillor-beta', 'tool-subagent-councillor-beta'],
   ['councillor-gamma', 'tool-subagent-councillor-gamma'],
@@ -589,6 +591,7 @@ export const plugins = [
   // the synthesizer tool are actually mounted. No static council advertisement
   // lives in PERSONA, so a disabled council advertises nothing.
   { id: 'council-mode', name: here('council-mode.js') },
+  { id: 'dispatch-hint', name: here('dispatch-hint.js') },
   { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
   { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
   // The agent plane owns this row in web mode (dsh-web-app disables the host

@@ -93,7 +93,8 @@ function warnHalfRoute(roleId, hasProvider) {
   halfRouteWarnings.add(roleId);
   process.stderr.write(
     'oh-my-dsh-slim: role "' + roleId + '" configures only ' + (hasProvider ? 'provider' : 'model') +
-    '; a model route needs both halves — inheriting the session model instead' + String.fromCharCode(10),
+    (roleId === 'relay' ? '; relay delegation requires an explicit provider/model pair' :
+      '; a model route needs both halves — inheriting the session model instead') + String.fromCharCode(10),
   );
 }
 
@@ -237,10 +238,11 @@ function validateRole(roleId, role, servers) {
   if (role.maxTokens !== undefined && (!Number.isSafeInteger(role.maxTokens) || role.maxTokens < 1)) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.maxTokens must be a positive integer');
   }
-  if (role.tools !== undefined && (!Array.isArray(role.tools) || role.tools.some((name) => !TOOL_NAMES.has(name)))) {
+  const knownTool = name => TOOL_NAMES.has(name) || (roleId === 'relay' && name === 'slim_relay_exec');
+  if (role.tools !== undefined && (!Array.isArray(role.tools) || role.tools.some((name) => !knownTool(name)))) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.tools contains an unknown global tool');
   }
-  if (role.deny !== undefined && (!Array.isArray(role.deny) || role.deny.some((name) => !TOOL_NAMES.has(name)))) {
+  if (role.deny !== undefined && (!Array.isArray(role.deny) || role.deny.some((name) => !knownTool(name)))) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.deny contains an unknown global tool');
   }
   if (role.mcps !== undefined && (!Array.isArray(role.mcps) || role.mcps.some((name) => typeof name !== 'string' || !servers[name]))) {
@@ -249,6 +251,7 @@ function validateRole(roleId, role, servers) {
   // Council roles are read-only (seats) or tool-less (synthesizer). MCP tools
   // are appended to the child assembly by role-mcp.js outside tools.restrict,
   // so a configured mcps list would bypass that boundary entirely.
+  if (roleId === 'relay' && role.mcps?.length) throw new Error('relay.mcps is not supported');
   if (isCouncilRoleId(roleId) && Array.isArray(role.mcps) && role.mcps.length > 0) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.mcps is not supported: council roles cannot mount MCP tools (they would bypass the read-only/synthesis-only restriction)');
   }

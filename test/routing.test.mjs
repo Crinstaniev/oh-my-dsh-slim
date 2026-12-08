@@ -40,6 +40,12 @@ test('schema rejects invalid types, metadata, unknown keys and broken references
   assert.doesNotThrow(() => validateRouting(p));
 });
 
+test('relay cannot be authorized through an ordinary routed plan', () => {
+  const p = policy(); p.roles.relay = p.roles.fixer;
+  assert.throws(() => validateRouting(p), /relay requires its dedicated parent-authorized tool/);
+  assert.equal(run(p, {role: 'relay', available: Object.values(p.profiles)}).reason, 'unknown-role');
+});
+
 test('role/category bounds precede discovery; exact efforts, ordered explicit fallback only', () => {
   const p = policy(), {flash,astra,opus,neon} = p.profiles;
   assert.deepEqual(run(undefined, {}), {ok:false,reason:'routing-disabled'});

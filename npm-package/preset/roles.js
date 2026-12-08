@@ -94,6 +94,11 @@ export const ROLE_TABLE = Object.freeze({
     title: 'observer',
     description: "Visual analysis. Use for interpreting images, screenshots, and diagrams - extracts structured observations without loading raw files into main context. Requires a vision-capable model.",
   }),
+  relay: Object.freeze({
+    roleId: 'relay', toolName: 'subagent_relay', title: 'relay',
+    fixedAllow: Object.freeze(['slim_relay_exec']),
+    description: 'Delegate one exact exec, put, or get on a saved relay machine. Native authorization and transfer review still apply. No independent shell, onboarding, or administration.',
+  }),
   'councillor-alpha': Object.freeze({
     roleId: 'councillor-alpha',
     toolName: 'subagent_councillor_alpha',
@@ -536,7 +541,7 @@ export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
 // Native tool defaults are trusted by the host, unlike model-facing selector
 // arguments. A role pin must still respect the calling Session's first durable
 // policy (including inherited history); without one only the parent is allowed.
-function authorizeRolePin(parent, options) {
+export function authorizeRolePin(parent, options) {
   const session = parent?.session;
   const events = session?.snapshotEvents?.(0) ?? session?.events;
   if (!Array.isArray(events)) throw new Error('Cannot verify Session model-selection policy for role pin');
@@ -612,6 +617,12 @@ export function createRolePlugin(rawConfig) {
       if (!role.enabled) {
         ctx.logger?.info?.('oh-my-dsh-slim: role "' + role.roleId + '" is disabled by configuration; its tool is not mounted');
         return;
+      }
+      if (role.roleId === 'relay') {
+        // Remote capabilities need an awaited, parent-bound activation, not
+        // a continuable stock tool that can outlive the authorizing call.
+        const { applyRelayParent } = await import('./relay-exec.js');
+        return applyRelayParent(ctx, role);
       }
       const stock = await loadStock(ctx);
       const seen = { patched: false };

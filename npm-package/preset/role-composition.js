@@ -65,7 +65,7 @@ export async function composeChild(agent, ctx, scopeOf) {
   // already-mounted tool may create. A session that still holds a tool from an
   // older generation (the user disabled the role mid-session) must not produce
   // an unconstrained child: skipping here was a fail-open permission hole.
-  applied.add(agent);
+  if (roleId !== 'relay') applied.add(agent);
 
   const section = composeRolePersona(roleId, ROLE_PERSONAS[roleId], roleConfig.personaAppend, undefined);
   try {
@@ -83,6 +83,20 @@ export async function composeChild(agent, ctx, scopeOf) {
     ctx.logger?.warn?.('oh-my-dsh-slim: role "%s": persona section failed: %s', roleId, String(error?.message ?? error));
   }
 
+  if (roleId === 'relay') {
+    if (!roleConfig.enabled || !roleConfig.provider || !roleConfig.model) throw new Error('Relay requires an enabled role and explicit provider/model pin');
+    const filter = roleFilter(roleId, roleConfig);
+    if (!filter.allow.includes('slim_relay_exec') || filter.deny?.includes('slim_relay_exec')) throw new Error('Relay wrapper denied by role policy');
+    const { installRelayChild, markRelayConfined } = await import('./relay-exec.js');
+    const { NativeToolExecutor } = await hostImport(ctx, '@deepseek-ai/dsh-tool-executor-native');
+    const tools = agent.ctx.get('tools');
+    tools.restrict({ allow: [] }); // own-scope tools (including the wrapper) are exempt
+    const definition = await installRelayChild(agent, ctx, scopeOf);
+    confineRelayExecutor(agent, scopeOf(agent.ctx), tools, definition, new NativeToolExecutor(agent.ctx));
+    markRelayConfined(agent);
+    applied.add(agent);
+    return 'ok';
+  }
   const binding = routedBinding(agent);
   const base = roleFilter(roleId, roleConfig);
   const filter = binding ? routedFilter(binding, base) : base;
@@ -96,6 +110,21 @@ export async function composeChild(agent, ctx, scopeOf) {
   return 'ok';
 }
 
+/** Local registrations bypass restrict(), and inherited PTC permits general JS.
+ * Select native dispatch on this child only. Guard even unadvertised calls and
+ * a late scope-local replacement of the tool bearing the granted name. */
+export function confineRelayExecutor(agent, scope, tools, definition, native) {
+  if (!scope || definition?.name !== 'slim_relay_exec' || tools.get(definition.name, scope) !== definition) {
+    throw new Error('Missing scoped relay wrapper; refusing unconstrained child');
+  }
+  tools.guard(exec => exec.agent === agent && exec.name === definition.name && tools.get(exec.name, scope, exec.toolSet) === definition
+    ? undefined : 'Relay child may call only its bound relay wrapper');
+  tools.setExecutor({
+    describe: visible => native.describe(visible.filter(tool => tool === definition)),
+    execute: input => native.execute(input),
+  });
+}
+
 /** Cordis entry point: one listener per preset composition. */
 export async function apply(ctx, config = {}) {
   bindProfileContext(ctx, config.profileId);
@@ -104,6 +133,10 @@ export async function apply(ctx, config = {}) {
   // dispatch, and a rejected restrict must reject that announcement so the
   // delegation fails (fail closed). Only the persona section fails open, and
   // that catch lives inside composeChild().
-  ctx.effect(() => ctx.on('agent/created', ({ agent }) => composeChild(agent, ctx, scope.scopeOf)),
+  const owner = scope.scopeOf(ctx);
+  ctx.effect(() => ctx.on('agent/created', ({ agent }) => {
+    if (owner !== undefined && !scope.scopeChainOf(scope.scopeOf(agent.ctx)).includes(owner)) return;
+    return composeChild(agent, ctx, scope.scopeOf);
+  }),
     'oh-my-dsh-slim: role composition');
 }

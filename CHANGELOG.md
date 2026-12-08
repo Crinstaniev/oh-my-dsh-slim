@@ -4,6 +4,11 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.5] — bounded relay delegation and dispatch checkpoints
+
+- Opt-in, explicitly pinned relay worker for an exact saved-machine task. The native parent dispatcher remains responsible for policy, approvals and the final receipt; no inventory edits, shell fallback, or new permissions for existing roles.
+- Ordinary root sessions check for independent work during longer solo tool loops; no forced delegation or extra planning model call.
+
 ## [0.9.0-cost.4] — ordinary role dispatch fix (fork)
 
 Ordinary role calls now bind the configured child route before the host fixes the step model. This addresses the rc.5 failure where Explorer or Fixer returned a start acknowledgement and then stopped before inference when the parent model differed from the saved role model. New children, rather than in-flight requests, are the boundary for changing model identity. Regression coverage exercises real role tools and checks the terminal model, not just the activation receipt.

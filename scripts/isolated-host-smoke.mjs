@@ -168,6 +168,10 @@ async function smoke(anchor, profile, routed, restore=false, ordinary=false) {
   assert.ok(home && fs.realpathSync(home) === fs.realpathSync(os.homedir()) &&
     path.basename(path.dirname(home)).startsWith('omds-install-') &&
     fs.realpathSync(path.join(home, 'profiles', 'smoke')) === fs.realpathSync(profile), 'scratch profile required');
+  if (['delegation','relay-only'].includes(process.argv[4])) {
+    process.env.OH_MY_DSH_SLIM_CONFIG = path.join(profile, 'delegation.json');
+    fs.writeFileSync(process.env.OH_MY_DSH_SLIM_CONFIG, JSON.stringify({roles:{relay:{enabled:true,...flash}}}));
+  }
   if (ordinary) {
     process.env.OH_MY_DSH_SLIM_CONFIG = path.join(profile, 'ordinary.json');
     writeRolePins(process.env.OH_MY_DSH_SLIM_CONFIG, ordinary === 'mounted' ? flash : undefined);
@@ -209,6 +213,12 @@ async function smoke(anchor, profile, routed, restore=false, ordinary=false) {
         installed: createRequire(profileAnchor)(id + '/package.json').version, mounted: id, roleTool: 'subagent_oracle', routing: routed, toolCount: names.length }));
     } finally { await scope.dispose(); }
     const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
+    if (['delegation','relay-only'].includes(process.argv[4])) {
+      await (await import('./relay-delegation-smoke.mjs')).runRelaySmoke(ctx, registry, scopeOf, LlmAdapter);
+    }
+    if (['delegation','nudge-only'].includes(process.argv[4])) {
+      await (await import('./nudge-smoke.mjs')).runNudgeSmoke(ctx, registry, scopeOf, LlmAdapter);
+    }
     if (ordinary) await runOrdinaryTurns(ctx, registry, scopeOf, LlmAdapter, process.env.OH_MY_DSH_SLIM_CONFIG, ordinary === 'late');
     if (routed && !restore) await runRoutedTurn(ctx, registry, scopeOf, LlmAdapter);
     if (routed && process.env.OMDS_TOGGLE_SMOKE === '1') {
@@ -240,8 +250,9 @@ if (process.argv[2] === '--worker') {
   await smoke(process.argv[3], process.cwd(), ['routed','restore'].includes(process.argv[4]), process.argv[4] === 'restore', ['mounted','late'].includes(process.argv[4]) && process.argv[4]);
   process.exit(0);
 } else {
-  const ordinaryOnly = process.argv.includes('--ordinary-only');
-  const host = path.resolve(process.argv.slice(2).find(arg => arg !== '--ordinary-only') ?? path.join(os.homedir(), '.local/dsh-superagent'));
+  const focused = ['--nudge-only','--relay-only'].find(flag=>process.argv.includes(flag));
+  const ordinaryOnly = process.argv.includes('--ordinary-only') || Boolean(focused);
+  const host = path.resolve(process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? path.join(os.homedir(), '.local/dsh-superagent'));
   const hostModules = path.join(host, 'node_modules');
   const anchor = fs.realpathSync(path.join(hostModules, '@deepseek-ai/dsh/lib/bin.js'));
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omds-install-')));
@@ -279,6 +290,6 @@ if (process.argv[2] === '--worker') {
       assert.equal(replay.ordinary.calls,4);
       console.log('ISOLATED_SIDECAR_PASS: 4 calls / 64 tokens in overlapping views; replay idempotent; independent human label');
     }
-    for (const mode of ['late','mounted']) execFileSync(process.execPath, ['--expose-internals', file, '--worker', anchor, mode], { env, cwd: profile, stdio: 'inherit', timeout: 90000 });
+    for (const mode of (focused ? [focused.slice(2)] : ordinaryOnly ? ['late','mounted'] : ['late','mounted','delegation'])) execFileSync(process.execPath, ['--expose-internals', file, '--worker', anchor, mode], { env, cwd: profile, stdio: 'inherit', timeout: 90000 });
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }

@@ -99,6 +99,10 @@
         ],
         "mcps": []
       },
+      "relay": {
+        "enabled": false,
+        "mcps": []
+      },
       "councillor-alpha": {
         "enabled": false,
         "tools": [

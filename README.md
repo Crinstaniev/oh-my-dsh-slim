@@ -1,6 +1,8 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.4 · Cost-aware fork · based on Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.5 · Cost-aware fork · based on Slim 0.8.10**
+
+**Ordinary delegation:** An opt-in, task-card-bound Relay worker and contextual parent dispatch checkpoints do not require Teams. See [setup and boundaries](docs/delegation.md).
 
 **Role models:** Open the Slim settings card, select a delegation configuration and choose a provider, model and supported reasoning effort for each role. Save the edited roles together. The provider/model lists come from the live host catalog; discovery is not an authorization grant. These bindings apply to regular role delegation, not the main session or category-based plan routing.
 

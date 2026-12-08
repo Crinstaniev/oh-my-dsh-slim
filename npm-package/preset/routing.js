@@ -61,6 +61,7 @@ export function validateRouting(routing) {
   }
   for (const [id, role] of entries(routing.roles, 'roles')) {
     const path = 'roles.' + id;
+    requireValue(id !== 'relay', path, 'relay requires its dedicated parent-authorized tool');
     requireValue(ROLE_IDS.includes(id) && id !== 'observer', path, 'unknown or force-disabled role');
     object(role, path, ['defaultCategory', 'allowedCategories']);
     references(role.allowedCategories, path + '.allowedCategories', routing.categories);
@@ -75,7 +76,7 @@ export function validateRouting(routing) {
 export function resolveRoute(routing, { role, category, tier = routing?.mode, minTier = 'Economy', available } = {}) {
   const fail = reason => ({ ok: false, reason });
   if (routing?.enabled !== true) return fail('routing-disabled');
-  if (typeof role !== 'string' || !Object.hasOwn(routing.roles, role)) return fail('unknown-role');
+  if (role === 'relay' || typeof role !== 'string' || !Object.hasOwn(routing.roles, role)) return fail('unknown-role');
   if (!TIERS.includes(tier) || !TIERS.includes(minTier)) return fail('unknown-tier');
   const policy = routing.roles[role];
   if (category === undefined) category = policy.defaultCategory;

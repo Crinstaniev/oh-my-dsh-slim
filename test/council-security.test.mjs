@@ -11,8 +11,8 @@ import test from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { composeChild } from '../npm-package/preset/role-composition.js';
-import { resetConfigForTests } from '../npm-package/preset/config.js';
+import { composeChild, confineRelayExecutor, roleFilter } from '../npm-package/preset/role-composition.js';
+import { resetConfigForTests, validateConfigDocument } from '../npm-package/preset/config.js';
 import { createRolePlugin } from '../npm-package/preset/roles.js';
 import { roleSupportsMcp } from '../npm-package/preset/role-mcp.js';
 
@@ -114,7 +114,39 @@ test('unknown or non-subagent agents are skipped', async t => {
   assert.equal(await composeChild(parent.agent, parent.ctx, scopeOf), 'skipped');
 });
 
-test('only non-council roles are MCP-eligible', () => {
+test('relay requires opt-in, a full pin and permission for its exact wrapper', async t => {
+  const configFile = fixture(t);
+  const { agent, ctx } = harness('relay · task');
+  for (const setting of [{}, { enabled: true, model: 'm' }]) {
+    writeFileSync(configFile, JSON.stringify({ roles: { relay: setting } }));
+    await assert.rejects(composeChild(agent, ctx, scopeOf), /enabled role and explicit provider\/model pin/);
+  }
+  assert.deepEqual(roleFilter('relay', { tools: ['bash', 'edit', 'write', 'subagent_fixer', 'relay_onboard', 'slim_relay_exec'] }), { allow: ['slim_relay_exec'] });
+  assert.deepEqual(roleFilter('relay', {}, { allow: ['bash'] }), { allow: [] });
+  for (const setting of [{ tools: ['bash', 'write'] }, { deny: ['slim_relay_exec'] }]) {
+    writeFileSync(configFile, JSON.stringify({ roles: { relay: { enabled: true, model: 'm', provider: 'p', ...setting } } }));
+    await assert.rejects(composeChild(agent, ctx, scopeOf), /denied by role policy/);
+  }
+  assert.throws(() => validateConfigDocument({ roles: { relay: { mcps: ['context7'] } } }), /relay.mcps is not supported/);
+  assert.equal(roleSupportsMcp('relay'), false);
+});
+
+test('relay executor and monotonic guard exclude late own-scope tools and shadow replacements', () => {
+  const agent = {}, definition = { name: 'slim_relay_exec' }, shadow = { ...definition };
+  let guard, executor, current = definition;
+  const tools = { get: () => current, guard: fn => { guard = fn; }, setExecutor: ex => { executor = ex; } };
+  const native = { describe: visible => ({ schemas: visible.map(tool => tool.name) }) };
+  assert.throws(() => confineRelayExecutor(agent, agent, tools, undefined, native), /Missing scoped relay wrapper/);
+  confineRelayExecutor(agent, agent, tools, definition, native);
+  assert.deepEqual(executor.describe([shadow, definition, { name: 'late-registration' }]), { schemas: ['slim_relay_exec'] });
+  assert.equal(guard({ agent, name: definition.name }), undefined);
+  for (const name of ['relay_onboard', 'bash', 'run_code', 'late-registration']) assert.match(guard({ agent, name }), /only its bound/);
+  assert.match(guard({ agent: {}, name: definition.name }), /only its bound/);
+  current = shadow;
+  assert.match(guard({ agent, name: definition.name }), /only its bound/);
+});
+
+test('only unconstrained specialist roles are MCP-eligible', () => {
   for (const roleId of ['councillor-alpha', 'councillor-beta', 'councillor-gamma', 'council']) {
     assert.equal(roleSupportsMcp(roleId), false, roleId + ' must not mount MCP tools');
   }
