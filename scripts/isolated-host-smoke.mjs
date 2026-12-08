@@ -131,7 +131,7 @@ if (process.argv[2] === '--worker') {
   const host = path.resolve(process.argv[2] ?? path.join(os.homedir(), '.local/dsh-superagent'));
   const hostModules = path.join(host, 'node_modules');
   const anchor = fs.realpathSync(path.join(hostModules, '@deepseek-ai/dsh/lib/bin.js'));
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'omds-install-'));
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'omds-install-')));
   try {
     const home = path.join(scratch, 'home');
     const profile = path.join(home, 'profiles', 'smoke');
@@ -147,5 +147,23 @@ if (process.argv[2] === '--worker') {
     npm(['install', '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund', artifact], profile);
     fs.symlinkSync(path.join(hostModules, '@deepseek-ai'), path.join(profile, 'node_modules/@deepseek-ai'), 'dir');
     for (const mode of ['default', 'routed']) execFileSync(process.execPath, ['--expose-internals', file, '--worker', anchor, mode], { env, cwd: profile, stdio: 'inherit', timeout: 90000 });
+    // Opt-in integration test: collect only the synthetic fixture logs, never real HOME.
+    if (process.env.OMDS_SIDECAR_SMOKE === '1') {
+      const cli = (args) => JSON.parse(execFileSync('python3', [path.join(root,'dist/omds-sidecar.pyz'),
+        '--state',path.join(scratch,'analytics'),...args], {env,cwd:scratch,encoding:'utf8',timeout:30000}));
+      cli(['collect','--source',path.join(home,'sessions'),'--backfill']);
+      const report = cli(['report']);
+      assert.equal(report.routed.plans, 1);
+      assert.equal(report.ordinary.tokens.total_tokens.total,64);
+      assert.equal(report.routed.byCategoryModel.reduce((sum,r)=>sum+(r.tokens.total_tokens.knownSum??0),0),64);
+      const key = report.recentPlans[0].planKey;
+      cli(['feedback',key,'rework']);
+      cli(['collect','--source',path.join(home,'sessions'),'--backfill']);
+      const replay = cli(['report']);
+      assert.equal(replay.routed.planHumanFeedback.rework,1);
+      assert.equal(replay.routed.planVerifier.pass,1);
+      assert.equal(replay.ordinary.calls,4);
+      console.log('ISOLATED_SIDECAR_PASS: 4 calls / 64 tokens in overlapping views; replay idempotent; independent human label');
+    }
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
