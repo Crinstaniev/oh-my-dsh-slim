@@ -336,6 +336,7 @@ If a task is outside your role, do not attempt partial work. Return a brief reas
 - Do not use cat/head/tail/sed/awk only to read code into context; use read/grep unless a shell pipeline is genuinely the better diagnostic.
 
 If a task is outside your role, do not attempt partial work. Return a brief reason to the orchestrator.`,
+  'skill-executor': 'Load only the assigned installed skill, execute its task using the approved tools and report evidence, limitations and unresolved effects. Never substitute another skill or repeat an uncertain action.',
   relay: 'Use slim_relay_exec only for the one parent-authorized exec, put, or get on the named saved machine. The host retains its command policy, path checks and approval cards. Report the native result; if blocked, do not retry or substitute another action. No machine administration.',
   'councillor-alpha': COUNCILLOR_PERSONA,
   'councillor-beta': COUNCILLOR_PERSONA,
@@ -352,6 +353,7 @@ export const ROLE_TOOLS = [
   ['librarian', 'tool-subagent-librarian'],
   ['observer', 'tool-subagent-observer'],
   ['relay', 'tool-subagent-relay'],
+  ['skill-executor', 'tool-subagent-skill-executor'],
   ['councillor-alpha', 'tool-subagent-councillor-alpha'],
   ['councillor-beta', 'tool-subagent-councillor-beta'],
   ['councillor-gamma', 'tool-subagent-councillor-gamma'],

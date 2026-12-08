@@ -4,6 +4,11 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.6] — generic delegated skills
+
+- A root can delegate a named, model-invocable DSH skill with a goal, acceptance criteria and explicit native tool set. The pinned child loads the instructions from the live catalog and can work through multiple steps without per-skill adapters.
+- Optional narrow workspace-specific standing grants replace repeated delegation confirmations, not native tool policy. New role is disabled by default.
+
 ## [0.9.0-cost.5] — bounded relay delegation and dispatch checkpoints
 
 - Opt-in, explicitly pinned relay worker for an exact saved-machine task. The native parent dispatcher remains responsible for policy, approvals and the final receipt; no inventory edits, shell fallback, or new permissions for existing roles.

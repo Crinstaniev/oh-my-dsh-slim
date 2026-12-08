@@ -65,7 +65,7 @@ export async function composeChild(agent, ctx, scopeOf) {
   // already-mounted tool may create. A session that still holds a tool from an
   // older generation (the user disabled the role mid-session) must not produce
   // an unconstrained child: skipping here was a fail-open permission hole.
-  if (roleId !== 'relay') applied.add(agent);
+  if (!['relay','skill-executor'].includes(roleId)) applied.add(agent);
 
   const section = composeRolePersona(roleId, ROLE_PERSONAS[roleId], roleConfig.personaAppend, undefined);
   try {
@@ -83,6 +83,13 @@ export async function composeChild(agent, ctx, scopeOf) {
     ctx.logger?.warn?.('oh-my-dsh-slim: role "%s": persona section failed: %s', roleId, String(error?.message ?? error));
   }
 
+  if (roleId === 'skill-executor') {
+    if (!roleConfig.enabled || !roleConfig.provider || !roleConfig.model) throw new Error('Skill executor requires an enabled role and explicit provider/model pin');
+    const { installSkillChild } = await import('./skill-child.js');
+    await installSkillChild(agent, ctx, scopeOf);
+    applied.add(agent);
+    return 'ok';
+  }
   if (roleId === 'relay') {
     if (!roleConfig.enabled || !roleConfig.provider || !roleConfig.model) throw new Error('Relay requires an enabled role and explicit provider/model pin');
     const filter = roleFilter(roleId, roleConfig);

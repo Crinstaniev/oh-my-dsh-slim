@@ -61,6 +61,7 @@ export function buildConfigSchema(z) {
     ...Object.fromEntries(ROLE_IDS.map(id => [id, role()])),
   });
   return z.object({
+    skillGrants: z.dict(z.object({workspace:z.string(), fingerprint:z.string(), tools:z.array(z.string())})).default(undefined).volatile().description('Operator standing delegation grants: exact native Skill name, workspace, instruction fingerprint and maximum additional tool names. Not imported from skill instructions or legacy profiles.'),
     usageCollection: z.boolean().default(false).volatile().description('Collect local DSH session usage. This preference applies to the active DSH profile, not a named role configuration.'),
     preset: z.string().default(defaults.preset).volatile().description('Named role configuration within presets (not a native session preset).'),
     presets: z.dict(preset()).default(defaults.presets).volatile().description('Legacy named role configurations; existing JSON documents retain their shape.'),
@@ -98,8 +99,8 @@ export function readHostConfig(ctx) {
   const entry = descriptor(settings);
   const value = entry?.value;
   if (!isDocument(value) || Object.keys(value).length === 0) return undefined;
-  const userAuthored = isDocument(entry.user) && Object.keys(entry.user).some(key => key !== 'usageCollection');
-  const document = Object.fromEntries(Object.entries(value).filter(([key, value]) => !['presetId', 'verbose', 'usageCollection'].includes(key) && value !== undefined));
+  const userAuthored = isDocument(entry.user) && Object.keys(entry.user).some(key => key !== 'usageCollection' && key !== 'skillGrants');
+  const document = Object.fromEntries(Object.entries(value).filter(([key, value]) => !['presetId', 'verbose', 'usageCollection', 'skillGrants'].includes(key) && value !== undefined));
   if (!userAuthored && (!Object.keys(document).length || isDeepStrictEqual(document, factoryDefaults))) return undefined;
   return structuredClone(value);
 }
@@ -109,12 +110,13 @@ export function readHostConfig(ctx) {
 export async function importLegacyConfig(settings, { path, validate, log = {} }) {
   const entry = descriptor(settings);
   if (!entry || typeof settings.update !== 'function' || !existsSync(path)) return false;
-  if (isDocument(entry.user) && Object.keys(entry.user).some(key => key !== 'usageCollection')) return false;
+  if (isDocument(entry.user) && Object.keys(entry.user).some(key => key !== 'usageCollection' && key !== 'skillGrants')) return false;
   try {
     const document = JSON.parse(readFileSync(path, 'utf8'));
     validate(document);
     // Consent belongs to the native profile, never an imported role document.
     delete document.usageCollection;
+    delete document.skillGrants;
     await settings.update(SETTINGS_NS, { ...document, ...entry.user }, entry.revision);
     log.info?.('oh-my-dsh-slim: imported legacy JSON into the active profile; original file preserved');
     return true;

@@ -21,7 +21,7 @@ export const COUNCIL_ROLE_ID = 'council';
 export const COUNCIL_ROLE_IDS = Object.freeze([...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
 
 /** Every role, in presentation and registration order. */
-export const ROLE_IDS = Object.freeze([...UPSTREAM_ROLE_IDS, 'relay', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
+export const ROLE_IDS = Object.freeze([...UPSTREAM_ROLE_IDS, 'relay', 'skill-executor', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
 
 /** Minimum enabled seats for a council: one seat is an ordinary delegation. */
 export const MIN_COUNCIL_SEATS = 2;

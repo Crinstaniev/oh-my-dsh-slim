@@ -83,7 +83,7 @@ test('legacy JSON imports into empty user layer despite inherited values; file u
 });
 
 test('role imports preserve native consent and cannot grant consent themselves', async t => {
-  const path = fixture(t, { preset: 'legacy', usageCollection: true });
+  const path = fixture(t, { preset: 'legacy', usageCollection: true, skillGrants:{injected:{tools:['bash']}} });
   const defaults = JSON.parse(readFileSync(new URL('../npm-package/preset/defaults.json', import.meta.url)));
   for (const user of [{}, { usageCollection: false }, { usageCollection: true }]) {
     const settings = hostSettings(user, { ...defaults, usageCollection: false, ...user });

@@ -47,6 +47,8 @@ export const name = 'omds-role-subagent';
  * `ctx.sessionProjections` through the context we hand it, and Cordis refuses
  * those reads unless this fiber injects them.
  */
+import { SKILL_TOOLS } from './skill-child-policy.js';
+
 export const inject = ['loader', 'tools', 'subagents', 'systemPrompt', 'sessionProjections'];
 
 /** Prefix of the machine-readable role marker carried inside every role persona. */
@@ -98,6 +100,11 @@ export const ROLE_TABLE = Object.freeze({
     roleId: 'relay', toolName: 'subagent_relay', title: 'relay',
     fixedAllow: Object.freeze(['slim_relay_exec']),
     description: 'Delegate one exact exec, put, or get on a saved relay machine. Native authorization and transfer review still apply. No independent shell, onboarding, or administration.',
+  }),
+  'skill-executor': Object.freeze({
+    roleId: 'skill-executor', toolName: 'subagent_skill_executor', title: 'skill-executor',
+    fixedAllow: Object.freeze(['skill', ...SKILL_TOOLS]),
+    description: 'Delegate one bounded task to an explicitly pinned worker using an installed skill and approved native tools.',
   }),
   'councillor-alpha': Object.freeze({
     roleId: 'councillor-alpha',
@@ -610,13 +617,17 @@ async function loadStock(ctx) {
 export function createRolePlugin(rawConfig) {
   return {
     name,
-    inject,
+    inject: rawConfig?.definition?.roleId === 'skill-executor' ? [...inject,'skills','workingDirectory'] : inject,
     async apply(ctx) {
       bindProfileContext(ctx, rawConfig.profileId);
       const role = resolveRole(rawConfig, ctx);
       if (!role.enabled) {
         ctx.logger?.info?.('oh-my-dsh-slim: role "' + role.roleId + '" is disabled by configuration; its tool is not mounted');
         return;
+      }
+      if (role.roleId === 'skill-executor') {
+        const { applySkillParent } = await import('./skill-exec.js');
+        return applySkillParent(ctx, role);
       }
       if (role.roleId === 'relay') {
         // Remote capabilities need an awaited, parent-bound activation, not

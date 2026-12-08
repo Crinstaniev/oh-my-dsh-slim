@@ -1,6 +1,8 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.5 · 异构路由开发版 · 基于 Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.6 · 异构路由开发版 · 基于 Slim 0.8.10**
+
+**Skill 委派：** 主代理指定已安装 Skill、目标、验收和工具，固定模型的子代理在自己的会话加载并独立执行，不需要给每个 Skill 写插件。参见[通用 Skill 执行员](docs/skill-delegation.md)。
 
 **极简派工：** 支持可选的受限 Relay 执行员，以及仅在主会话适时出现的派工检查。无需开启团队合作。详见[配置、权限和使用示例](docs/delegation.md)。
 

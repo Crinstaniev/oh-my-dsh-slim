@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.9.0-cost.5';
+    const VERSION = '0.9.0-cost.6';
     const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
@@ -51,7 +51,7 @@ window.__ModuleLoader__.load({
     const COUNCIL_ROLE_ID = 'council';
     const COUNCIL_ROLE_IDS = [...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
     const MIN_COUNCIL_SEATS = 2;
-    const ROLE_IDS = [...UPSTREAM_ROLE_IDS, 'relay', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
+    const ROLE_IDS = [...UPSTREAM_ROLE_IDS, 'relay', 'skill-executor', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];
     const DERIVED_ENABLED_ROLES = new Set([COUNCIL_ROLE_ID]);
     const COUNCIL_DESC_KEYS = {
       'councillor-alpha': 'roleCouncillorAlpha',
@@ -300,6 +300,7 @@ window.__ModuleLoader__.load({
       roleRoutesHint: '可一次保存多个角色的更改。这里不会修改主对话模型；slim_run_plan 使用独立的类别路由。',
       provider: '提供商',
       model: '模型',
+      modelPinRequired: '未固定模型（角色不可用）',
       modelInherit: '继承会话模型（跟随主模型）',
       effort: '思考强度',
       effortInherit: '跟随会话（不指定）',
@@ -338,6 +339,7 @@ window.__ModuleLoader__.load({
       roleFixer: '代码实现、修复与重构（可写）',
       roleExplorer: '代码库扫描与调研（只读）',
       roleLibrarian: '外部文档检索（context7 / gh_grep）',
+      'roleSkill-executor': '自主加载指定 Skill 并执行多步任务（须固定供应商和模型；建议 Flash）',
       roleRelay: '远端 exec / put / get（须固定供应商和模型，沿用原生审批）',
       roleObserver: '视觉分析（本版锁定）',
       roleCouncillorAlpha: '议会席位 α（只读评审）',
@@ -408,6 +410,7 @@ window.__ModuleLoader__.load({
       roleRoutesHint: 'Save changes to multiple roles together. These routes do not change the main model; slim_run_plan uses its own category mappings.',
       provider: 'Provider',
       model: 'Model',
+      modelPinRequired: 'No model pin (role unavailable)',
       modelInherit: 'Inherit session model (follows the main model)',
       effort: 'Reasoning effort',
       effortInherit: 'Follow session (unspecified)',
@@ -446,6 +449,7 @@ window.__ModuleLoader__.load({
       roleFixer: 'Code implementation, fixes, and refactoring (writable)',
       roleExplorer: 'Codebase scan and research (read-only)',
       roleLibrarian: 'External docs (context7 / gh_grep)',
+      'roleSkill-executor': 'Load an assigned skill and carry out its task independently (explicit model pin; Flash recommended)',
       roleRelay: 'Remote exec / put / get (native approval; pinned provider and model required)',
       roleObserver: 'Vision analysis (locked this release)',
       roleCouncillorAlpha: 'Council seat alpha (read-only review)',
@@ -555,7 +559,7 @@ window.__ModuleLoader__.load({
         const routed = typeof provider === 'string' && provider !== ''
           && typeof model === 'string' && model !== '';
         roles[roleId] = {
-          enabled: role.enabled ?? (roleId !== 'relay'),
+          enabled: role.enabled ?? (!['relay', 'skill-executor'].includes(roleId)),
           provider: routed ? provider : undefined,
           model: routed ? model : undefined,
           effort: role.effort,
@@ -996,6 +1000,7 @@ window.__ModuleLoader__.load({
     };
 
     function RouteSelects({ groups, status, roleId, provider, model, onChange, disabled, t }) {
+      const emptyRoute = ['relay', 'skill-executor'].includes(roleId) ? 'modelPinRequired' : 'modelInherit';
       const routed = roleRouted({ provider, model });
       const selected = routed ? groups.find((g) => g.id === provider) : undefined;
       const models = selected?.models ?? [];
@@ -1013,7 +1018,7 @@ window.__ModuleLoader__.load({
             const first = groups.find((g) => g.id === id)?.models[0];
             if (first) onChange(id, first.id);
           },
-        }, React.createElement('option', { value: '' }, t('modelInherit')),
+        }, React.createElement('option', { value: '' }, t(emptyRoute)),
         routed && !selected ? currentOption(provider) : null,
         groups.map((g) => React.createElement('option', { key: g.id, value: g.id, disabled: !g.models.length }, g.name || g.id)),
         notice ? React.createElement('option', { disabled: true }, notice) : null)),
@@ -1023,7 +1028,7 @@ window.__ModuleLoader__.load({
             const id = e.target.value;
             if (models.some((m) => m.id === id)) onChange(provider, id);
           },
-        }, !routed ? React.createElement('option', { value: '' }, t('modelInherit')) : null,
+        }, !routed ? React.createElement('option', { value: '' }, t(emptyRoute)) : null,
         routed && !models.some((m) => m.id === model) ? currentOption(model) : null,
         models.map((m) => React.createElement('option', { key: m.id, value: m.id }, m.name || m.id)))),
       );
@@ -1738,7 +1743,7 @@ window.__ModuleLoader__.load({
       const councilWarnings = councilWarningKeys(current).map((key) => t(key));
       // observer is force-disabled (no attachment forwarding yet) and parked
       // last; the Council group takes its previous position above it.
-      const upstreamRows = [...UPSTREAM_ROLE_IDS, 'relay'].filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
+      const upstreamRows = [...UPSTREAM_ROLE_IDS, 'relay', 'skill-executor'].filter((roleId) => roleId !== 'observer').map((roleId) => React.createElement(RoleRow, {
         key: roleId, roleId, draft: current, groups: models.groups, modelsStatus: models.status,
         advOpen: expanded[roleId] === true,
         onAdvancedToggle: () => toggleAdvanced(roleId), onChange: changeRole, t,

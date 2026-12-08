@@ -53,6 +53,11 @@ test('child, diagnostic and unenrolled sessions never contribute state',()=>{
   assert.equal(f.hint({session:foreign}),''); assert.equal(f.hint(),'');
 });
 
+test('skill workflow policy names only a callable skill lane',()=>{
+  assert.match(fixture(['skill','subagent_skill_executor']).policy(), /worker load the instructions/);
+  assert.doesNotMatch(fixture(['subagent_skill_executor']).policy(), /subagent_skill_executor/);
+});
+
 test('long calls and live owned jobs trigger; settled or unrelated jobs do not',()=>{
   const f=fixture(); f.event('tool/call',{callId:'c',name:'bash'},500); f.event('tool/result',{message:{toolCallId:'c'}},30500);
   assert.match(f.hint(),/long or background job/);

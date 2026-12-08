@@ -93,7 +93,7 @@ function warnHalfRoute(roleId, hasProvider) {
   halfRouteWarnings.add(roleId);
   process.stderr.write(
     'oh-my-dsh-slim: role "' + roleId + '" configures only ' + (hasProvider ? 'provider' : 'model') +
-    (roleId === 'relay' ? '; relay delegation requires an explicit provider/model pair' :
+    (['relay','skill-executor'].includes(roleId) ? '; bounded delegation requires an explicit provider/model pair' :
       '; a model route needs both halves — inheriting the session model instead') + String.fromCharCode(10),
   );
 }
@@ -251,7 +251,7 @@ function validateRole(roleId, role, servers) {
   // Council roles are read-only (seats) or tool-less (synthesizer). MCP tools
   // are appended to the child assembly by role-mcp.js outside tools.restrict,
   // so a configured mcps list would bypass that boundary entirely.
-  if (roleId === 'relay' && role.mcps?.length) throw new Error('relay.mcps is not supported');
+  if (['relay','skill-executor'].includes(roleId) && role.mcps?.length) throw new Error(roleId + '.mcps is not supported');
   if (isCouncilRoleId(roleId) && Array.isArray(role.mcps) && role.mcps.length > 0) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.mcps is not supported: council roles cannot mount MCP tools (they would bypass the read-only/synthesis-only restriction)');
   }

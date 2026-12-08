@@ -103,6 +103,10 @@
         "enabled": false,
         "mcps": []
       },
+      "skill-executor": {
+        "enabled": false,
+        "mcps": []
+      },
       "councillor-alpha": {
         "enabled": false,
         "tools": [

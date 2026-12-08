@@ -1,6 +1,8 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.5 · Cost-aware fork · based on Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.6 · Cost-aware fork · based on Slim 0.8.10**
+
+**Skill delegation:** Assign an installed skill, outcome and tool set to a pinned worker; the worker loads it natively and runs the workflow. No per-skill adapters. See the [operator guide](docs/skill-delegation.md).
 
 **Ordinary delegation:** An opt-in, task-card-bound Relay worker and contextual parent dispatch checkpoints do not require Teams. See [setup and boundaries](docs/delegation.md).
 

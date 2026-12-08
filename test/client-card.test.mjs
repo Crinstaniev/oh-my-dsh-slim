@@ -291,11 +291,11 @@ console.log('\n[buildDraft]');
 console.log('\n[council card]');
 {
   check(source.includes('const COUNCILLOR_ROLE_IDS = [\'councillor-alpha\', \'councillor-beta\', \'councillor-gamma\'];'), 'seat roster declared once');
-  check(source.includes("const ROLE_IDS = [...UPSTREAM_ROLE_IDS, 'relay', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];"), 'role roster composes the council family');
+  check(source.includes("const ROLE_IDS = [...UPSTREAM_ROLE_IDS, 'relay', 'skill-executor', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID];"), 'role roster composes the council family');
   check(source.includes('councilGroup') && source.includes('councilNeedsSeats') && source.includes('councilSameModel'),
     'council group and warnings are part of the card bundle');
   check(source.includes('councilInheritedModels'), 'the inherited-model warning is part of the card bundle');
-  check(source.includes("[...UPSTREAM_ROLE_IDS, 'relay'].filter((roleId) => roleId !== 'observer')")
+  check(source.includes("[...UPSTREAM_ROLE_IDS, 'relay', 'skill-executor'].filter((roleId) => roleId !== 'observer')")
     && source.includes('const roleRows = [...upstreamRows, councilGroup, observerRow];'),
     'the Council group sits between librarian and the parked observer row');
   check(typeof card.councilWarningKeys === 'function', 'warning derivation is exported for tests');
@@ -351,6 +351,10 @@ console.log('\n[council card]');
   check(source.includes('DERIVED_ENABLED_ROLES'), 'derived-enabled roles are declared');
 
   const clean = card.buildDraft(effective({}), effective({}).advanced, BASE);
+  check(clean.roles['skill-executor'].enabled === false, 'older profiles cannot implicitly enable the skill executor');
+  const skillDraft = card.buildDraft(effective({}), undefined, BASE);
+  Object.assign(skillDraft.roles['skill-executor'], {enabled:true,provider:'fixture',model:'flash'});
+  check(card.planUserOps(BASE, {}, skillDraft).filter(op => op.path.includes('skill-executor')).length === 3, 'card persists executor opt-in and explicit Flash route');
   check(clean.roles.relay.enabled === false, 'old profiles missing relay keep remote execution disabled');
   const relayDraft = card.buildDraft(effective({}), undefined, BASE);
   Object.assign(relayDraft.roles.relay, { enabled: true, provider: 'p', model: 'm' });

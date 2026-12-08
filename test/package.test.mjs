@@ -412,8 +412,8 @@ test('the client bundle keeps the backend role roster in sync', async () => {
   assert.deepEqual(upstream, [...config.UPSTREAM_ROLE_IDS], 'upstream roster');
   assert.deepEqual(seats, [...config.COUNCILLOR_ROLE_IDS], 'council seat roster');
   assert.equal(council, config.COUNCIL_ROLE_ID, 'synthesizer role id');
-  assert.deepEqual([...upstream, 'relay', ...seats, council], [...config.ROLE_IDS], 'composed roster');
-  assert.match(source, /const ROLE_IDS = \[\.\.\.UPSTREAM_ROLE_IDS, 'relay', \.\.\.COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID\];/,
+  assert.deepEqual([...upstream, 'relay', 'skill-executor', ...seats, council], [...config.ROLE_IDS], 'composed roster');
+  assert.match(source, /const ROLE_IDS = \[\.\.\.UPSTREAM_ROLE_IDS, 'relay', 'skill-executor', \.\.\.COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID\];/,
     'ROLE_IDS must be composed, not duplicated as a literal');
 });
 

@@ -45,7 +45,8 @@ export function apply(ctx) {
     : 'If policy requires a relay specialist, report it unavailable; do not take over or substitute a local worker.';
   ctx.systemPrompt.section({ name: 'slim-dispatch-policy', order: 117.4, interpolate: false, text(c) {
     if (!parent(c)) return '';
-    return 'Handle simple tasks directly. Before starting remote or long-running work, separate the remote operation from independent local investigation, implementation or review. ' + remotePolicy(hasRelay(c));
+    return 'Handle simple tasks directly. Before starting remote or long-running work, separate the remote operation from independent local investigation, implementation or review. ' + remotePolicy(hasRelay(c))
+      + (visible(c,'subagent_skill_executor') && visible(c,'skill') ? ' For an authorized, well-specified skill workflow, delegate the named skill, goal, acceptance and least necessary tools to subagent_skill_executor before running its steps yourself. Let that worker load the instructions and own the workflow; never submit the same job in parallel or assume a missing reply cancelled it.' : '');
   } });
   ctx.systemPrompt.section({ name: 'slim-dispatch-hint', order: 117.5, interpolate: false, text(context) {
     const agent = context?.agent;
