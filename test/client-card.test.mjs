@@ -473,6 +473,18 @@ console.log('\n[validateProfileName / draftToConfig]');
   check(resetDoc.presets.p === undefined || Object.keys(resetDoc.presets.p).length === 0, 'defaults draft serializes to an empty document (no overrides)');
 }
 
+{
+  const routing = {enabled:true, mode:'Economy', profiles:{worker:{model:'flash'}}};
+  const original = {routing};
+  const effective = card.mergeProfileConfig({}, original);
+  const draft = card.buildDraft(effective);
+  check(draft.routingMode === 'Economy', 'display configured routing mode');
+  draft.routingMode = 'Balanced';
+  const saved = card.draftToConfig(draft, original, {});
+  check(saved.routing.mode === 'Balanced' && saved.routing.profiles.worker.model === 'flash', 'preserve route definitions when changing scheme');
+  check(original.routing.mode === 'Economy', 'draft does not mutate named profile');
+  check(card.planUserOps({}, original, draft).some(op => op.path.join('.') === 'routing.mode' && op.value === 'Balanced'), 'bundled profile persists scheme through settings');
+}
 console.log('\n[create-from-profile snapshot baseline]');
 {
   // A profile created FROM another custom profile must snapshot the source's
@@ -1101,6 +1113,10 @@ console.log('\n[rc.2 contract + baseline preservation]');
       // council synthesizer's enabled bit from its seats. Normalize those
       // intentional changes back to the legacy text before comparing.
       .replaceAll(currentBuildDraft, legacyBuildDraft)
+      // Task routing is covered by the named/bundled scheme round-trip tests.
+      .replaceAll("        ...(config.routing ? { routing: cloneJson(config.routing) } : {}),\n", '')
+      .replaceAll("        ...(config.routing ? { routing: { ...cloneJson(config.routing), ...(draft?.routingMode ? { mode: draft.routingMode } : {}) } } : {}),\n", '')
+      .replaceAll("      if (draft.routingMode && draft.routingMode !== (user?.routing?.mode ?? base?.routing?.mode)) {\n        ops.push({ op: 'set', path: ['routing', 'mode'], value: draft.routingMode });\n      }\n", '')
       // 0.8.5 (issue #11) turns "inherit the session model" into a first-class
       // option and stops rendering the catalog notice as the selected value;
       // the behavioral checks above cover the new control.

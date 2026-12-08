@@ -14,6 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateRouting } from './routing.js';
 import { readHostConfig } from '../lib/config-settings.js';
 import {
   COUNCIL_ROLE_ID, COUNCILLOR_ROLE_IDS, MIN_COUNCIL_SEATS, ROLE_IDS, UPSTREAM_ROLE_IDS,
@@ -313,6 +314,7 @@ export function loadConfig(ctx) {
     user = path && existsSync(path) ? readJson(path) : {};
     source = path ?? 'bundled defaults.json';
   }
+  validateRouting(user.routing);
   const userRoles = selectUserRoles(defaults, user);
   const defaultPreset = defaults.presets?.[userRoles.presetName] ?? defaults.presets?.[defaults.preset];
   const servers = { ...(defaults.mcpServers ?? {}), ...(user.mcpServers ?? {}) };
@@ -332,6 +334,7 @@ export function loadConfig(ctx) {
     preset: user.preset ?? defaults.preset,
     profileId: snapshot === undefined ? undefined : (namedId ?? basename(profileSnapshotDir())),
     servers: clone(servers),
+    ...(user.routing === undefined ? {} : { routing: clone(user.routing) }),
     roles,
     orchestrator: { ...(defaultPreset?.orchestrator ?? {}), ...(userRoles.orchestrator ?? {}) },
   });
@@ -343,6 +346,7 @@ export function validateConfigDocument(doc) {
   const defaults = readDefaults();
   const servers = { ...(defaults.mcpServers ?? {}), ...(doc.mcpServers ?? {}) };
   for (const [name, server] of Object.entries(servers)) validateServer(name, server);
+  validateRouting(doc.routing);
   const userRoles = selectUserRoles(defaults, doc);
   for (const roleId of ROLE_IDS) {
     validateRole(roleId, {

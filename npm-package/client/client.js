@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.8.10';
+    const VERSION = '0.9.0-cost.1';
     const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
@@ -303,7 +303,7 @@ window.__ModuleLoader__.load({
       effortFollowHint: '使用主对话当前的思考档位：主对话换档后，下一次委派自动跟随，无需新建会话。',
       effortModelDefaultHint: '使用该模型自己的默认思考档位。',
       effortPlaceholder: '请选择',
-      advanced: '高级',
+      routingScheme: '任务路由方案', advanced: '高级',
       advancedWarn: '非必要不要修改默认值，可能改变插件行为。',
       maxTokens: 'token 上限',
       maxTokensFollowHint: '跟随会话模型时，输出上限由主对话决定；固定模型后留空，则使用该模型自己的默认上限。',
@@ -404,7 +404,7 @@ window.__ModuleLoader__.load({
       effortFollowHint: 'Uses the main conversation\u2019s current effort; a later change applies to the next delegation, no new session needed.',
       effortModelDefaultHint: 'Uses the model\u2019s own default effort.',
       effortPlaceholder: 'Select\u2026',
-      advanced: 'Advanced',
+      routingScheme: 'Task routing scheme', advanced: 'Advanced',
       advancedWarn: 'Avoid changing these defaults; they can alter plugin behavior.',
       maxTokens: 'Max tokens',
       maxTokensFollowHint: 'With an inherited model the main conversation decides the output cap; a pinned model uses the model default when left empty.',
@@ -553,7 +553,7 @@ window.__ModuleLoader__.load({
           personaAppend: adv.personaAppend,
         };
       }
-      return { preset: presetName, roles };
+      return { preset: presetName, roles, ...(value?.routing?.enabled ? { routingMode: value.routing.mode } : {}) };
     }
 
     /**
@@ -566,6 +566,9 @@ window.__ModuleLoader__.load({
     function planUserOps(base, user, draft) {
       const ops = [];
       const presetName = draft.preset;
+      if (draft.routingMode && draft.routingMode !== (user?.routing?.mode ?? base?.routing?.mode)) {
+        ops.push({ op: 'set', path: ['routing', 'mode'], value: draft.routingMode });
+      }
       for (const roleId of ROLE_IDS) {
         const d = draft.roles?.[roleId] ?? {};
         for (const field of PRESET_FIELDS) {
@@ -727,6 +730,7 @@ window.__ModuleLoader__.load({
       return {
         preset: presetName,
         mcpServers: { ...(base?.mcpServers ?? {}), ...(config.mcpServers ?? {}) },
+        ...(config.routing ? { routing: cloneJson(config.routing) } : {}),
         presets: {
           ...(base?.presets ?? {}),
           [presetName]: {
@@ -859,6 +863,7 @@ window.__ModuleLoader__.load({
       const out = {
         preset,
         mcpServers: config.mcpServers ?? {},
+        ...(config.routing ? { routing: { ...cloneJson(config.routing), ...(draft?.routingMode ? { mode: draft.routingMode } : {}) } } : {}),
         presets: {},
         advanced: { roles: {} },
       };
@@ -1794,6 +1799,10 @@ window.__ModuleLoader__.load({
             : null,
         ),
         React.createElement('span', { style: { fontSize: 11, color: color.tertiary, lineHeight: '16px' } }, t('selectionHint')),
+        current.routingMode ? React.createElement('label', {}, t('routingScheme'), ' ', React.createElement('select', {
+          value: current.routingMode, disabled: saving || !writable,
+          onChange: event => setDraft({ ...current, routingMode: event.target.value }),
+        }, ...['Economy', 'Balanced', 'Frontier'].map(mode => React.createElement('option', { key: mode, value: mode }, mode)))) : null,
         selectedProfile?.needsMigration === true
           ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11, color: color.warn, lineHeight: '16px' } },
             renderIcon(ui, ICON_WARNING, { size: 14 }),

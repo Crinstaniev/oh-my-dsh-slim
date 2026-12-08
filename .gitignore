@@ -4,6 +4,9 @@
 # generated into the published package by its `prepare` script
 npm-package/README.md
 npm-package/CHANGELOG.md
+npm-package/docs/
+dist/
+__pycache__/
 
 # build/test artifacts
 node_modules/

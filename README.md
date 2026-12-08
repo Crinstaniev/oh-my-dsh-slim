@@ -1,6 +1,8 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.8.10 · DSH 0.2 compatibility line**
+**Cost-aware fork · 0.9.0-cost.1 · based on Slim 0.8.10**
+
+Install **this checkout or its packed tarball**, not the upstream npm version below. Category routing is opt-in. Start with the [routing example](npm-package/preset/examples/routing.json) (installed: `preset/examples/routing.json`); replace placeholders with authorized provider/model IDs. See the [operator guide](docs/orchestration.md), [source and license audit](docs/upstreams.md) and [benchmark protocol](docs/benchmark.md) in the source distribution. Historical matrix and live-model results below describe upstream Slim, not this fork.
 
 A port of [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim)'s specialist
 subagent delegation for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH):

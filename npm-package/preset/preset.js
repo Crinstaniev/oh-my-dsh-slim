@@ -578,6 +578,7 @@ export const plugins = [
       // One listener per composition; identity comes from descriptor.label.
       { id: 'role-composition', name: here('role-composition.js') },
       { id: 'subagent-result', name: here('subagent-result.js') },
+      { id: 'routed-plan', name: here('routed-plan.js') },
       { id: 'subagent-roles', name: here('subagent-roles.js') },
       { id: 'early-close-context', name: here('early-close-context.js') },
       { id: 'sandbox-strip', name: here('sandbox-strip.js') },

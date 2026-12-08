@@ -1,6 +1,6 @@
 {
   "name": "oh-my-dsh-slim",
-  "version": "0.8.10",
+  "version": "0.9.0-cost.1",
   "description": "oh-my-opencode-slim-style specialist subagent delegation preset for DeepSeek Harness — declarative agent preset with orchestrator + six specialist roles plus a three-seat council, background-first delegation, JSON-driven configuration.",
   "license": "MIT",
   "type": "module",
@@ -19,6 +19,7 @@
   "files": [
     "lib",
     "client",
+    "docs",
     "preset",
     "cordis.patch.yml",
     "README.md",
@@ -26,7 +27,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "prepare": "node -e \"const fs=require('node:fs');for(const f of ['README.md','CHANGELOG.md']){const src='../'+f;if(!fs.existsSync(src))throw new Error('prepare: missing '+src);fs.copyFileSync(src,f)}\""
+    "prepare": "node -e \"const fs=require('node:fs');for(const f of ['README.md','CHANGELOG.md']){const src='../'+f;if(!fs.existsSync(src))throw new Error('prepare: missing '+src);fs.copyFileSync(src,f)};fs.cpSync('../docs','docs',{recursive:true});fs.writeFileSync('README.md',fs.readFileSync('README.md','utf8').replaceAll('(npm-package/preset/','(preset/'))\""
   },
   "exports": {
     ".": "./lib/index.js",

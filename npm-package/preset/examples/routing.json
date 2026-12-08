@@ -1,0 +1,134 @@
+{
+  "routing": {
+    "enabled": true,
+    "mode": "Balanced",
+    "maxConcurrency": 2,
+    "profiles": {
+      "flash": {
+        "provider": "YOUR_FLASH_PROVIDER",
+        "model": "YOUR_FLASH_MODEL",
+        "tier": "Economy",
+        "concurrency": 4
+      },
+      "astra": {
+        "provider": "YOUR_ASTRA_PROVIDER",
+        "model": "YOUR_ASTRA_MODEL",
+        "tier": "Frontier",
+        "concurrency": 2
+      },
+      "opus": {
+        "provider": "YOUR_OPUS_PROVIDER",
+        "model": "YOUR_OPUS_MODEL",
+        "tier": "Frontier",
+        "concurrency": 1
+      },
+      "neon": {
+        "provider": "YOUR_NEON_PROVIDER",
+        "model": "YOUR_NEON_MODEL",
+        "tier": "Frontier",
+        "concurrency": 1
+      },
+      "flash-high": {
+        "provider": "YOUR_FLASH_PROVIDER",
+        "model": "YOUR_FLASH_MODEL",
+        "tier": "Economy",
+        "concurrency": 4,
+        "effort": "high"
+      }
+    },
+    "categories": {
+      "quick": {
+        "Economy": "flash",
+        "Balanced": "flash",
+        "Frontier": "astra",
+        "fallback": []
+      },
+      "standard": {
+        "Economy": "flash",
+        "Balanced": "flash-high",
+        "Frontier": "opus",
+        "fallback": [
+          "flash"
+        ]
+      },
+      "deep": {
+        "Economy": "flash-high",
+        "Balanced": "astra",
+        "Frontier": "opus",
+        "fallback": []
+      },
+      "ultrabrain": {
+        "Economy": "flash-high",
+        "Balanced": "opus",
+        "Frontier": "neon",
+        "fallback": []
+      },
+      "visual": {
+        "Economy": "flash",
+        "Balanced": "astra",
+        "Frontier": "neon",
+        "fallback": []
+      },
+      "explore": {
+        "Economy": "flash",
+        "Balanced": "flash",
+        "Frontier": "astra",
+        "fallback": []
+      },
+      "research": {
+        "Economy": "flash",
+        "Balanced": "flash-high",
+        "Frontier": "opus",
+        "fallback": []
+      },
+      "review": {
+        "Economy": "flash-high",
+        "Balanced": "astra",
+        "Frontier": "neon",
+        "fallback": []
+      },
+      "architecture": {
+        "Economy": "flash-high",
+        "Balanced": "opus",
+        "Frontier": "neon",
+        "fallback": []
+      }
+    },
+    "roles": {
+      "fixer": {
+        "defaultCategory": "standard",
+        "allowedCategories": [
+          "standard",
+          "quick",
+          "deep",
+          "ultrabrain"
+        ]
+      },
+      "designer": {
+        "defaultCategory": "visual",
+        "allowedCategories": [
+          "visual"
+        ]
+      },
+      "explorer": {
+        "defaultCategory": "explore",
+        "allowedCategories": [
+          "explore"
+        ]
+      },
+      "librarian": {
+        "defaultCategory": "research",
+        "allowedCategories": [
+          "research"
+        ]
+      },
+      "oracle": {
+        "defaultCategory": "review",
+        "allowedCategories": [
+          "review",
+          "architecture"
+        ]
+      }
+    }
+  }
+}

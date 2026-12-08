@@ -27,6 +27,7 @@
 
 import { loadConfig, bindProfileContext, ROLE_IDS } from './config.js';
 import { isSubagent, roleIdForAgent } from './roles.js';
+import { routedBinding, boundRequest } from './routed-binding.js';
 import { hostImport } from './bridge.js';
 
 /** Cordis plugin name. */
@@ -201,6 +202,8 @@ async function requestConfig(ctx, payload, resolved) {
     if (resolved?.temperature === undefined) return { ...resolved, temperature: ORCHESTRATOR_TEMPERATURE };
     return undefined;
   }
+  const binding = routedBinding(payload.agent);
+  if (binding) return boundRequest(binding, resolved);
   const facts = roleFacts(ctx, payload.agent);
   const configured = facts?.configured;
   if (configured === undefined) {

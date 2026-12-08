@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { TIERS } from '../preset/routing.js';
 import { ROLE_IDS } from '../preset/role-ids.js';
 const factoryDefaults = JSON.parse(readFileSync(new URL('../preset/defaults.json', import.meta.url), 'utf8'));
 
@@ -69,6 +70,17 @@ export function buildConfigSchema(z) {
       args: z.array(z.string()), env: z.dict(z.string()),
     })).default(defaults.mcpServers).volatile().description('MCP connection definitions; role mcps lists choose which connections a role uses.'),
     advanced: z.object({ roles: z.dict(role()) }).volatile(),
+    routing: z.object({
+      enabled: z.boolean(), mode: z.union([...TIERS]), maxConcurrency: z.number().min(1).max(8).step(1),
+      profiles: z.dict(z.object({
+        provider: z.string(), model: z.string(), effort: effort(), tier: z.union([...TIERS]),
+        temperature: z.number().min(0).max(2), maxTokens: z.number().min(1).step(1),
+        prices: z.object({ input: z.number().min(0), output: z.number().min(0), cacheRead: z.number().min(0), cacheWrite: z.number().min(0) }).default(undefined),
+        concurrency: z.number().min(1).step(1), tps: z.number().min(0),
+      })).default(undefined),
+      categories: z.dict(z.object({ ...Object.fromEntries(TIERS.map(tier => [tier, z.string()])), prefer: z.union(['cost', 'speed']), fallback: z.array(z.string()).default(undefined) })).default(undefined),
+      roles: z.dict(z.object({ defaultCategory: z.string(), allowedCategories: z.array(z.string()) })).default(undefined),
+    }).default(undefined).volatile().description('Opt-in role/category policy. Only authorized exact routes or listed fallbacks may run.'),
     presetId: z.string(), verbose: z.boolean(),
   }).description('oh-my-dsh-slim bundled native preset configuration. Edits persist in the active DSH profile. Select the default preset in native Agent preset settings; named profiles persist in the companion profiles configuration row.');
 }

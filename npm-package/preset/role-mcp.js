@@ -4,6 +4,7 @@
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
 import { detectHostDshVersion, compareSemver } from '../lib/host-version.js';
+import { routedBinding } from './routed-binding.js';
 import { ROLE_TABLE, roleIdForAgent } from './roles.js';
 
 export const name = 'omds-role-mcp';
@@ -102,6 +103,7 @@ export async function apply(ctx, config = {}) {
     }
     if (!belongs(agent) || !isContinuableAgent(agent)) return void 0;
     const loaded = loadConfig(ctx);
+    if (routedBinding(agent)) return; // MCP assembly bypasses tools.restrict.
     const roleId = roleIdForAgent(agent);
     const role = loaded.roles[roleId];
     if (!role || role.enabled === false) return void 0;

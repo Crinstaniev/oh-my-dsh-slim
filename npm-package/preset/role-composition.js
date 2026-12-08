@@ -21,6 +21,7 @@
 // closed — the host's creation announcement rejects, so the delegation fails
 // instead of leaving an unconstrained oracle/explorer running.
 
+import { routedBinding, routedFilter } from './routed-binding.js';
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
 import { ROLE_PERSONAS } from './preset.js';
@@ -82,13 +83,16 @@ export async function composeChild(agent, ctx, scopeOf) {
     ctx.logger?.warn?.('oh-my-dsh-slim: role "%s": persona section failed: %s', roleId, String(error?.message ?? error));
   }
 
-  const filter = roleFilter(roleId, roleConfig);
+  const binding = routedBinding(agent);
+  const base = roleFilter(roleId, roleConfig);
+  const filter = binding ? routedFilter(binding, base) : base;
   if (filter === undefined) return 'ok';
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
   const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;
   // No catch: this is the role's permission boundary. A host that cannot
   // enforce it must fail the delegation, not run the child unconstrained.
   tools.restrict(fitFilterToKnown(filter, known));
+  if (binding) { binding.composed = true; binding.session = agent.session; }
   return 'ok';
 }
 
