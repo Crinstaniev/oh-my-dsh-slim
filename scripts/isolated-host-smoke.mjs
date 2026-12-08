@@ -73,7 +73,7 @@ async function runRoutedTurn(ctx, registry, scopeOf, LlmAdapter) {
   } finally { toolSet?.dispose(); await handle.dispose(); registration(); observe(); }
 }
 
-async function smoke(anchor, profile, routed) {
+async function smoke(anchor, profile, routed, restore=false) {
   process.argv[1] = anchor; // The preset bridge resolves modules against the running CLI.
   const requireHost = createRequire(anchor);
   const fromHost = name => import(pathToFileURL(requireHost.resolve(name)).href);
@@ -97,7 +97,7 @@ async function smoke(anchor, profile, routed) {
     patchPath: path.join(profile, 'cordis.patch.yml'), startedBundles: [], telemetryDisabledEnv: '1',
     bundles: ['@deepseek-ai/dsh-base', id], overlays: [] };
   fs.writeFileSync(config, '[]');
-  fs.writeFileSync(profileContext.patchPath, [
+  if (!restore) fs.writeFileSync(profileContext.patchPath, [
     '- id: hmr', '  disabled: true', '- id: session-title-llm', '  disabled: true',
     '- id: session-query-sqlite', '  disabled: true', '- insert:',
     '    - id: agent-preset-registry', '      name: "@deepseek-ai/dsh-agent-preset-registry"', '      config:', '        default: ' + id,
@@ -120,12 +120,34 @@ async function smoke(anchor, profile, routed) {
         installed: createRequire(profileAnchor)(id + '/package.json').version, mounted: id, roleTool: 'subagent_oracle', routing: routed, toolCount: names.length }));
     } finally { await scope.dispose(); }
     const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
-    if (routed) await runRoutedTurn(ctx, registry, scopeOf, LlmAdapter);
+    if (routed && !restore) await runRoutedTurn(ctx, registry, scopeOf, LlmAdapter);
+    if (routed && process.env.OMDS_TOGGLE_SMOKE === '1') {
+      const settings = ctx.get('settings');
+      const row = () => settings.describe().find(r=>r.ns === id);
+      const set = value => settings.mutate(id,[{op:'set',path:['usageCollection'],value}],row().revision);
+      const dir = path.join(profile,'omds-usage','default');
+      const busy = () => fs.existsSync(path.join(dir,'collector.lock')) && execFileSync('python3',['-c',
+        `import fcntl,sys
+f=open(sys.argv[1])
+try: fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB);print(0)
+except BlockingIOError: print(1)`,path.join(dir,'collector.lock')],{encoding:'utf8'}).trim()==='1';
+      async function until(fn) { const until=Date.now()+8000; while(!fn()) {if(Date.now()>until) throw Error('managed collector did not reach expected state'); await new Promise(r=>setTimeout(r,75));} }
+      if (restore) {
+        assert.equal(row()?.value.usageCollection,true); await until(busy);
+        await set(false); await until(()=>!busy());
+        console.log('ISOLATED_USAGE_RESTORE_PASS: persisted switch restarted collector automatically'); return;
+      }
+      assert.notEqual(row()?.value.usageCollection,true); assert.equal(fs.existsSync(dir),false);
+      await set(true); await until(()=>busy() && fs.existsSync(path.join(dir,'usage.sqlite3')));
+      await set(false); await until(()=>!busy()); assert.ok(fs.existsSync(path.join(dir,'usage.sqlite3')));
+      await set(true); await until(busy);
+      console.log('ISOLATED_USAGE_TOGGLE_PASS: off by default, native enable/disable/re-enable controls real Python process');
+    }
   } finally { await ctx.fiber.dispose(); }
 }
 
 if (process.argv[2] === '--worker') {
-  await smoke(process.argv[3], process.cwd(), process.argv[4] === 'routed');
+  await smoke(process.argv[3], process.cwd(), process.argv[4] !== 'default', process.argv[4] === 'restore');
   process.exit(0);
 } else {
   const host = path.resolve(process.argv[2] ?? path.join(os.homedir(), '.local/dsh-superagent'));
@@ -138,6 +160,7 @@ if (process.argv[2] === '--worker') {
     const stage = path.join(scratch, 'package');
     fs.mkdirSync(profile, { recursive: true });
     const env = { PATH: process.env.PATH, HOME: home, DSH_HOME: home, DSH_TELEMETRY_DISABLED: '1', npm_config_cache: path.join(scratch, 'cache'), npm_config_offline: 'true' };
+    if (process.env.OMDS_TOGGLE_SMOKE === '1') env.OMDS_TOGGLE_SMOKE = '1';
     fs.cpSync(path.join(root, 'npm-package'), stage, { recursive: true, filter: src => path.basename(src) !== 'node_modules' });
     for (const doc of ['README.md', 'CHANGELOG.md']) fs.copyFileSync(path.join(root, doc), path.join(stage, doc));
     const npm = (args, cwd) => execFileSync('npm', args, { cwd, env, encoding: 'utf8', timeout: 60000 });
@@ -146,7 +169,7 @@ if (process.argv[2] === '--worker') {
     fs.writeFileSync(path.join(profile, 'package.json'), JSON.stringify({ name: 'omds-smoke', private: true, dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', id] } } }));
     npm(['install', '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund', artifact], profile);
     fs.symlinkSync(path.join(hostModules, '@deepseek-ai'), path.join(profile, 'node_modules/@deepseek-ai'), 'dir');
-    for (const mode of ['default', 'routed']) execFileSync(process.execPath, ['--expose-internals', file, '--worker', anchor, mode], { env, cwd: profile, stdio: 'inherit', timeout: 90000 });
+    for (const mode of ['default', 'routed', ...(env.OMDS_TOGGLE_SMOKE ? ['restore'] : [])]) execFileSync(process.execPath, ['--expose-internals', file, '--worker', anchor, mode], { env, cwd: profile, stdio: 'inherit', timeout: 90000 });
     // Opt-in integration test: collect only the synthetic fixture logs, never real HOME.
     if (process.env.OMDS_SIDECAR_SMOKE === '1') {
       const cli = (args) => JSON.parse(execFileSync('python3', [path.join(root,'dist/omds-sidecar.pyz'),

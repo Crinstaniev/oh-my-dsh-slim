@@ -82,6 +82,17 @@ test('legacy JSON imports into empty user layer despite inherited values; file u
   assert.equal(settings.calls.length, 1);
 });
 
+test('role imports preserve native consent and cannot grant consent themselves', async t => {
+  const path = fixture(t, { preset: 'legacy', usageCollection: true });
+  const defaults = JSON.parse(readFileSync(new URL('../npm-package/preset/defaults.json', import.meta.url)));
+  for (const user of [{}, { usageCollection: false }, { usageCollection: true }]) {
+    const settings = hostSettings(user, { ...defaults, usageCollection: false, ...user });
+    assert.equal(readHostConfig({ settings }), undefined, 'toggle alone cannot mask legacy role configuration');
+    assert.equal(await importLegacyConfig(settings, { path, validate }), true);
+    assert.deepEqual(settings.row.user, { preset: 'legacy', ...user });
+  }
+});
+
 test('existing profile overrides are never overwritten', async t => {
   const path = fixture(t, { preset: 'legacy' });
   const settings = hostSettings({ preset: 'profile' });
@@ -144,8 +155,11 @@ test('schema preserves document fields and marks user fields volatile, not compa
   // No install: retain the actual host's schema implementation when available.
   const { default: z } = await import(hostSchemaUrl.href);
   const schema = buildConfigSchema(z);
-  for (const key of ['preset', 'presets', 'roles', 'orchestrator', 'mcpServers', 'advanced']) assert.equal(schema.dict[key].meta.volatile, true, key);
+  for (const key of ['preset', 'presets', 'roles', 'orchestrator', 'mcpServers', 'advanced', 'usageCollection']) assert.equal(schema.dict[key].meta.volatile, true, key);
   assert.notEqual(schema.dict.verbose.meta.volatile, true);
+  assert.equal(schema({}).usageCollection.get(), false);
+  assert.equal(schema({ usageCollection: true }).usageCollection.get(), true);
+  assert.throws(() => schema({ usageCollection: 'true' }));
   const parsed = schema({ roles: { oracle: { model: 'native', effort: 'xhigh', mcps: ['docs'] } }, mcpServers: { docs: { transport: 'stdio', command: 'node', args: ['server'] } } });
   assert.equal(parsed.roles.get().oracle.model, 'native');
   assert.equal(parsed.mcpServers.get().docs.command, 'node');

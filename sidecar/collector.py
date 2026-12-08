@@ -180,8 +180,14 @@ def _last_line_end(fp, lower, size):
     return lower
 
 
-def _scan(db, key, fp, fk, compressed, first, cutoff, stats):
+class CollectionStopped(Exception):
+    """Owner withdrew consent during a transaction; discard this scan."""
+
+
+def _scan(db, key, fp, fk, compressed, first, cutoff, stats, active_since, stopped):
     st = os.fstat(fp.fileno())
+    if active_since is not None and st.st_mtime_ns // 1000000 < active_since:
+        return
     old = db.execute('SELECT pos,physical_size,mtime,cut,anchor FROM cursors WHERE file_key=?',(fk,)).fetchone()
     if old and old[1:3] == (st.st_size,st.st_mtime_ns):
         return
@@ -210,6 +216,7 @@ def _scan(db, key, fp, fk, compressed, first, cutoff, stats):
     def consume(lines):
         nonlocal cut
         for line in lines:
+            if stopped(): raise CollectionStopped()
             if baseline and not seeded:
                 continue
             try:
@@ -227,6 +234,10 @@ def _scan(db, key, fp, fk, compressed, first, cutoff, stats):
                     continue
                 if baseline or seeded and (cut<0 or seq<=cut) or (not valid and cutoff is not None and e['time']<cutoff):
                     continue
+                if active_since is not None:
+                    if e['time'] < active_since: continue
+                    # A later snapshot can contain a whole earlier attempt's usage.
+                    if e.get('type') == 'plugin:oh-my-dsh-slim/task-ledger-v1' and (num(obj(e.get('data')).get('startedAtMs')) or 0) < active_since: continue
                 _observe(db,key,h,e)
                 stats['events']+=1
             except (ValueError, RecursionError):
@@ -274,7 +285,7 @@ def _connect(path):
     return sqlite3.connect(path,timeout=30)
 
 
-def collect(source, db_path, backfill=False):
+def collect(source, db_path, backfill=False, *, active_since=None, stopped=lambda: False):
     """Scan canonical logs under source. Backfill opts in on first enrollment.
 
     Use a fresh DB to change enrollment or rebuild history. A source may also
@@ -304,14 +315,16 @@ def collect(source, db_path, backfill=False):
             def key(*parts): return digest(secret,*parts)
             root=key('source',str(source))
             record=db.execute('SELECT enrolled_ms FROM sources WHERE source_key=?',(root,)).fetchone()
-            first=not record and not backfill
+            first=not record and not backfill and active_since is None
             if not record:
                 db.execute('INSERT INTO sources VALUES (?,?)',(root,-1 if backfill else time.time_ns()//1000000))
             cutoff=db.execute('SELECT enrolled_ms FROM sources WHERE source_key=?',(root,)).fetchone()[0]
-            if cutoff<0: cutoff=None
+            if active_since is not None: cutoff=active_since
+            elif cutoff<0: cutoff=None
             def onerror(_): stats['errors']+=1
             for _,_,names,dfd in os.fwalk(source,follow_symlinks=False,onerror=onerror):
                 for name in names:
+                    if stopped(): raise CollectionStopped()
                     if name not in ('session.v4.jsonl','session.v4.jsonl.zstd'): continue
                     compressed=name.endswith('.zstd')
                     if compressed and not frames.ZSTD_AVAILABLE:
@@ -325,7 +338,7 @@ def collect(source, db_path, backfill=False):
                             fk=key('file',root,st.st_dev,st.st_ino)
                             db.execute('SAVEPOINT scan_file')
                             try:
-                                _scan(db,key,fp,fk,compressed,first,cutoff,stats)
+                                _scan(db,key,fp,fk,compressed,first,cutoff,stats,active_since,stopped)
                             except BaseException:
                                 db.execute('ROLLBACK TO scan_file'); raise
                             finally:
@@ -333,4 +346,5 @@ def collect(source, db_path, backfill=False):
                     except OSError as exc:
                         if exc.errno!=errno.ELOOP: stats['errors']+=1
                     except (ValueError, RecursionError): stats['errors']+=1
+            if stopped(): raise CollectionStopped()
     return stats

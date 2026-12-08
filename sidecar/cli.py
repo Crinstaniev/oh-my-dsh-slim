@@ -11,8 +11,10 @@ import sqlite3
 import stat
 import sys
 import threading
+import time
 
-from collector import collect
+from collector import collect, CollectionStopped
+from frames import ZSTD_AVAILABLE
 from analytics import report, feedback
 
 
@@ -32,6 +34,7 @@ def parser():
         c.add_argument('--source', type=Path, required=True, help='explicit DSH session storage directory')
         c.add_argument('--backfill', action='store_true', help='opt in to historical data on initial collection')
         if name == 'watch':
+            c.add_argument('--managed', action='store_true', help=argparse.SUPPRESS)
             c.add_argument('--interval', type=int, default=30, help='seconds between scans (2..3600)')
     r = cmd.add_parser('report'); r.add_argument('--days', type=int, default=30)
     r.add_argument('--brief', action='store_true', help='compact human-readable review by category and model')
@@ -89,9 +92,13 @@ def main(args=None):
     create = opt.command in ('watch','collect')
     state = opt.state.expanduser().absolute(); directory = state/opt.variant
     db = directory/'usage.sqlite3'
+    managed = getattr(opt,'managed',False)
+    since = time.time_ns()//1000000 if managed else None
+    if managed and (opt.backfill or not ZSTD_AVAILABLE):
+        raise ValueError('managed mode requires Python 3.14+ with Zstandard and forbids backfill')
     if create:
         src = opt.source.expanduser().absolute()
-        if src.is_symlink() or not src.is_dir():
+        if src.is_symlink() or (not src.is_dir() and not (managed and not src.exists())):
             raise ValueError('source must exist and be a session directory, not a symlink')
         if src.resolve().is_relative_to(state.resolve()) or state.resolve().is_relative_to(src.resolve()):
             raise ValueError('source and state must be disjoint directories')
@@ -110,8 +117,18 @@ def main(args=None):
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
+        if managed:
+            # Our parent holds the pipe open. EOF also covers an unclean host exit.
+            def parent_closed():
+                try:
+                    while os.read(0, 64): pass
+                finally: stop.set()
+            threading.Thread(target=parent_closed, daemon=True).start()
+            emit({'ready': True})
         while not stop.is_set():
-            emit(collect(src,db,backfill=opt.backfill))
+            if not managed or src.exists():
+                try: emit(collect(src,db,backfill=opt.backfill,active_since=since,stopped=stop.is_set))
+                except CollectionStopped: break
             stop.wait(opt.interval)
     return 0
 

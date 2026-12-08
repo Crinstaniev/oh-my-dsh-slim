@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.9.0-cost.1';
+    const VERSION = '0.9.0-cost.2';
     const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
@@ -250,6 +250,7 @@ window.__ModuleLoader__.load({
     const NEW_PROFILE_SENTINEL = '__new__';
     const PROFILE_RPC_PATH = '/omds';
     const PROFILE_RPC_METHODS = Object.freeze({
+      usageStatus: 'usage-status',
       list: 'profile-list',
       create: 'profile-create',
       save: 'profile-save',
@@ -303,6 +304,8 @@ window.__ModuleLoader__.load({
       effortFollowHint: '使用主对话当前的思考档位：主对话换档后，下一次委派自动跟随，无需新建会话。',
       effortModelDefaultHint: '使用该模型自己的默认思考档位。',
       effortPlaceholder: '请选择',
+      usageLabel: '收集本地用量', usageHint: '立即保存到当前 DSH 配置，不随角色配置切换。采集来源是 DSH 主目录中的会话，可能包含其他配置的会话。',
+      usageUnknown: '采集器状态未知', usageOff: '采集器已关闭', usageStarting: '采集器正在启动', usageRunning: '采集器运行中', usageStopping: '采集器正在停止', usageError: '采集器出错',
       routingScheme: '任务路由方案', advanced: '高级',
       advancedWarn: '非必要不要修改默认值，可能改变插件行为。',
       maxTokens: 'token 上限',
@@ -404,6 +407,8 @@ window.__ModuleLoader__.load({
       effortFollowHint: 'Uses the main conversation\u2019s current effort; a later change applies to the next delegation, no new session needed.',
       effortModelDefaultHint: 'Uses the model\u2019s own default effort.',
       effortPlaceholder: 'Select\u2026',
+      usageLabel: 'Collect local usage', usageHint: 'Saved immediately for this DSH profile, independently of role configurations. Reads sessions from the DSH home directory, which may include sessions from other profiles.',
+      usageUnknown: 'Collector status unavailable', usageOff: 'Collector off', usageStarting: 'Collector starting', usageRunning: 'Collector running', usageStopping: 'Collector stopping', usageError: 'Collector error',
       routingScheme: 'Task routing scheme', advanced: 'Advanced',
       advancedWarn: 'Avoid changing these defaults; they can alter plugin behavior.',
       maxTokens: 'Max tokens',
@@ -919,6 +924,7 @@ window.__ModuleLoader__.load({
         return value;
       });
       return {
+        usageStatus: () => call(PROFILE_RPC_METHODS.usageStatus, {}),
         list: () => call(PROFILE_RPC_METHODS.list, {}),
         create: (payload) => call(PROFILE_RPC_METHODS.create, payload),
         save: (payload) => call(PROFILE_RPC_METHODS.save, payload),
@@ -1227,6 +1233,49 @@ window.__ModuleLoader__.load({
       } catch {
         return fallback;
       }
+    }
+
+    const collectionStatusKeys = new Map([
+      ['off', 'usageOff'], ['starting', 'usageStarting'], ['running', 'usageRunning'],
+      ['stopping', 'usageStopping'], ['error', 'usageError'],
+    ]);
+
+    function UsageCollection({ scope, snap, adapter, saving, setSaving, t }) {
+      const enabled = snap.value?.usageCollection === true;
+      const [error, setError] = React.useState(null);
+      const [statusKey, setStatusKey] = React.useState('usageUnknown');
+      // Process liveness is independent of saved consent. Poll only while the
+      // expanded card is mounted, and never let a stale response win.
+      React.useEffect(() => {
+        let alive = true, timer;
+        setStatusKey('usageUnknown');
+        if (!adapter) return undefined;
+        const poll = async () => {
+          let key = 'usageUnknown';
+          try { key = collectionStatusKeys.get((await adapter.usageStatus())?.status) ?? key; }
+          catch { /* Older hosts have no status RPC. */ }
+          if (!alive) return;
+          setStatusKey(key);
+          timer = setTimeout(poll, 5000);
+        };
+        void poll();
+        return () => { alive = false; clearTimeout(timer); };
+      }, [adapter, enabled]);
+      const toggle = async () => {
+        setSaving(true);
+        setError(null);
+        try {
+          const result = await writeSettings(scope, [{ op: 'set', path: ['usageCollection'], value: !enabled }], liveRevision(scope, snap.revision));
+          if (!result.ok) setError(result.reason === 'conflict' ? 'profileConflict' : 'profileSaveFailed');
+        } finally { setSaving(false); }
+      };
+      return React.createElement('div', { style: { display: 'grid', gap: 4 } },
+        React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          React.createElement(Switch, { checked: enabled, disabled: saving || snap.writable !== true, onChange: toggle, label: t('usageLabel') }),
+          React.createElement('strong', null, t('usageLabel'))),
+        React.createElement('small', null, t('usageHint')),
+        React.createElement('small', { role: 'status' }, t(statusKey)),
+        error && React.createElement('small', { role: 'alert' }, t(error)));
     }
 
     function SettingsCard({ scope, connection, remote, t }) {
@@ -1914,6 +1963,7 @@ window.__ModuleLoader__.load({
       // behind cardOpen.
       const body = cardOpen ? React.createElement(React.Fragment, null,
         React.createElement('div', { style: { borderTop: '1px solid var(--dsw-alias-border-l2)', padding: '14px 16px 16px', display: 'flex', flexDirection: 'column', gap: 10, color: color.text } },
+        React.createElement(UsageCollection, { scope, snap, adapter: profileAdapter, saving, setSaving, t }),
         profileStrip,
         actions,
         React.createElement('div', { style: { display: 'flex', gap: 6, fontSize: 12, color: color.secondary, background: color.hover, borderRadius: 8, padding: '6px 8px' } },
@@ -1990,6 +2040,7 @@ window.__ModuleLoader__.load({
     exports.draftToConfig = draftToConfig;
     exports.createProfileAdapter = createProfileAdapter;
     exports.unwrapProfileRpc = unwrapProfileRpc;
+    exports.UsageCollection = UsageCollection;
     exports.ProfileSelect = ProfileSelect;
     exports.ModelSelect = ModelSelect;
     exports.canSetDefault = canSetDefault;

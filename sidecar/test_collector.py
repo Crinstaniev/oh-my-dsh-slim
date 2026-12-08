@@ -45,6 +45,23 @@ class Collector(unittest.TestCase):
         self.assertEqual(self.scan()['events'],1)
         self.assertEqual(self.query('SELECT count(*) FROM turns'),[(2,)])
 
+    def test_reenable_never_backfills_disabled_activity(self):
+        import time
+        now = time.time_ns()//1000000
+        def event(seq, delta):
+            return dict(row(seq,'assistant/message',usage={'totalTokens':seq}),time=now+delta)
+        self.log.write_bytes(lines(HEADER,event(1,-10),event(2,1)))
+        collect(self.src,self.db,active_since=now)
+        with self.log.open('ab') as f:
+            f.write(lines(event(3,2),event(4,4),dict(row(5,LEDGER,ownerSessionId=HEADER['id'],phase='worker',
+                taskId='x',attemptId='y',startedAtMs=now+2),time=now+5)))
+        # Updating a real file with synthetic future timestamps: align its physical mtime too.
+        import os
+        os.utime(self.log,ns=((now+5)*1000000,(now+5)*1000000))
+        collect(self.src,self.db,active_since=now+3)
+        self.assertEqual(self.query('SELECT total_tokens FROM direct_calls ORDER BY at_ms'),[(2,),(4,)])
+        self.assertEqual(self.query('SELECT count(*) FROM attempts'),[(0,)])
+
     def test_direct_and_routed_are_separate_and_private(self):
         usage=dict(inputTokens=3,outputTokens=4,cacheReadTokens=2,cacheWriteTokens=0,reasoningTokens=1)
         msg=dict(turn=1,step=0,message={'source':{'provider':'api','model':'alpha'},'content':'private-prompt'},usage=usage)

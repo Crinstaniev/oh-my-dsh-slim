@@ -1,8 +1,8 @@
 # oh-my-dsh-slim
 
-**异构路由开发版 · 0.9.0-cost.1 · 基于 Slim 0.8.10**
+**异构路由开发版 · 0.9.0-cost.2 · 基于 Slim 0.8.10**
 
-边用边评估：[本地使用数据 sidecar](docs/sidecar.md) 可独立启停，记录调用与路由统计，并接受人工返工标签。
+边用边评估：在设置卡打开 **收集本地用量**，插件会自动管理[本地采集器](docs/sidecar.md)，不用手动运行命令。默认关闭。
 
 安装本仓库或本地构建的包才能使用新增功能；下文的上游 npm 版本不含这些功能。路由默认关闭。参见[安装、配置和架构说明](docs/orchestration.md)、[路由配置示例](npm-package/preset/examples/routing.json)、[上游和许可证调查](docs/upstreams.md)及[基准说明](docs/benchmark.md)。下文的历史宿主矩阵和真实委派结果来自原版 Slim，不代表本分支收益。
 

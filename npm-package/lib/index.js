@@ -18,6 +18,7 @@
 //   presetId: id to report. Default PRESET_ID.
 //   verbose:  log the full per-role table on every boot. Default false.
 
+import { wireUsageCollection } from './usage-collection.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -61,6 +62,7 @@ function report(ctx, line) {
  */
 export function apply(ctx, config) {
   const verdict = assertHostCompatible({ ctx });
+  const usageStatus = wireUsageCollection(ctx);
   wireConfigSettings(ctx, { validate: validateConfigDocument });
   ctx.inject(['settings'], child => child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)));
   ctx.inject(['loader', 'connection', 'webServer', 'agentPresets', 'configEditor', 'settings'], async child => {
@@ -71,6 +73,7 @@ export function apply(ctx, config) {
     await registerProfileTransport(child, async (endpoint, payload, signal, peer) => {
       try {
         if (signal?.aborted) throw Object.assign(new Error('operation aborted'), { code: 'ABORT_ERR' });
+        if (endpoint === 'usage-status') return { ok:true, value:usageStatus() };
         const method = methods[endpoint];
         if (!method) throw Object.assign(new Error('unknown /omds endpoint: ' + endpoint), { code: 'UNKNOWN_ENDPOINT' });
         return { ok: true, value: await endpoints[method](payload ?? {}) };

@@ -1060,6 +1060,7 @@ console.log('\n[rc.2 contract + baseline preservation]');
     return out
       // 0.8.2 adds the profile-delete RPC to the adapter; the historical call
       // shapes are unchanged.
+      .replaceAll("        usageStatus: () => call(PROFILE_RPC_METHODS.usageStatus, {}),\n", '')
       .replaceAll("        delete: (payload) => call(PROFILE_RPC_METHODS.delete, payload),\n", '')
       .replaceAll('await scope.mutate(writeOps, snap.revision);', 'await scope.mutate(writeOps);')
       // 0.2 primitives renamed the icon exports; the card resolves them at runtime.
@@ -1152,6 +1153,63 @@ console.log('\n[rc.2 contract + baseline preservation]');
     check(manifest.exports['./client'] === expectedClient, manifestPath + ': client export resolves the restored bundle');
     check(manifest.dsh.client.platform === 'web' && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-plugin-manager') && manifest.dsh.client.inject.includes('@deepseek-ai/dsh-client-ui-settings'), manifestPath + ': rc.2 browser dependency owners are declared');
   }
+}
+console.log('\n[profile-wide usage switch]');
+{
+  const dicts = runApply(card).localeRegisters[0].dicts;
+  const calls = [], state = [], effects = [], stored = {};
+  let hook = 0;
+  mockReact.useState = initial => { const i = hook++; if (!(i in state)) state[i] = initial; return [state[i], value => { state[i] = value; }]; };
+  mockReact.useEffect = effect => effects.push(effect);
+  const scope = { getSnapshot: () => ({ revision: 12, value: { ...stored } }), mutate: async (...args) => {
+    calls.push(args); stored.usageCollection = args[0][0].value; return true;
+  } };
+  const statusCalls = [];
+  const adapter = card.createProfileAdapter({ rpc: { call: async (...args) => {
+    statusCalls.push(args); return { ok: true, value: { status: 'error' } };
+  } } });
+  const render = (writable = true) => {
+    hook = 0;
+    return card.UsageCollection({ scope, adapter, snap: { ...scope.getSnapshot(), writable, revision: 4 }, saving: false, setSaving() {}, t: key => dicts.en[key] });
+  };
+  const switchOf = el => { const node = el.children[0].children[0]; return node.type(node.props); };
+  const off = switchOf(render());
+  check(off.props.role === 'switch' && off.props['aria-checked'] === false && off.props['aria-label'] === dicts.en.usageLabel, 'absent preference renders an accessible off switch');
+  check(dicts.zh.usageLabel === '收集本地用量' && dicts.en.usageLabel === 'Collect local usage', 'both languages name the collection control');
+  const timers = new Map();
+  const nativeTimers = [globalThis.setTimeout, globalThis.clearTimeout];
+  try {
+    globalThis.setTimeout = (callback, delay) => { timers.set(callback, delay); return callback; };
+    globalThis.clearTimeout = id => timers.delete(id);
+    const cleanup = effects.pop()();
+    await new Promise(resolve => setImmediate(resolve));
+    const errored = render();
+    check(JSON.stringify(statusCalls) === JSON.stringify([['/omds','usage-status',{}]]) && errored.children[2].children[0] === 'Collector error' && !switchOf(errored).props['aria-checked'], 'host error is displayed even when consent is off');
+    check(timers.size === 1, 'visible card schedules the next status check');
+    cleanup();
+    check(timers.size === 0, 'unmount cancels the next status check');
+    const unmountBeforeReply = effects.pop()();
+    unmountBeforeReply();
+    await new Promise(resolve => setImmediate(resolve));
+    check(timers.size === 0, 'status reply after unmount cannot restart polling');
+  } finally { [globalThis.setTimeout, globalThis.clearTimeout] = nativeTimers; }
+  await off.props.onClick();
+  state.length = 0; // Remount with no component state and only the persisted host snapshot.
+  const on = switchOf(render());
+  check(on.props['aria-checked'] === true, 'stored native opt-in renders on');
+  await on.props.onClick();
+  check(JSON.stringify(calls) === JSON.stringify([true, false].map(value => [[{ op: 'set', path: ['usageCollection'], value }], 12])), 'switch writes just the preference, using the live revision both ways');
+  state.length = 0;
+  const remounted = switchOf(render());
+  check(remounted.props['aria-checked'] === false, 'remount after disabling reads the persisted off state');
+  scope.mutate = async () => false;
+  await remounted.props.onClick();
+  check(render().children[3].children[0] === dicts.en.profileConflict && !switchOf(render()).props['aria-checked'], 'rejected write is displayed without changing the switch');
+  check(switchOf(render(false)).props.onClick === undefined, 'read-only rows cannot toggle collection');
+  const effective = { usageCollection: true };
+  const draft = card.buildDraft(effective, {}, {});
+  check(!('usageCollection' in card.draftToConfig(draft, effective, {})) && !card.planUserOps({}, effective, draft).some(op => op.path.includes('usageCollection')), 'named profile serialization and bundled role writes leave consent alone');
+  delete mockReact.useState; delete mockReact.useEffect;
 }
 console.log(failures === 0 ? '\nCLIENT CARD: ALL CHECKS PASSED' : `\nCLIENT CARD: ${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

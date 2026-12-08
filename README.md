@@ -1,8 +1,8 @@
 # oh-my-dsh-slim
 
-**Cost-aware fork · 0.9.0-cost.1 · based on Slim 0.8.10**
+**Cost-aware fork · 0.9.0-cost.2 · based on Slim 0.8.10**
 
-For opt-in local usage measurement during daily work, see the [sidecar guide](docs/sidecar.md).
+Enable **Collect local usage** on the Slim settings card to start the bundled collector. It is off by default and stops on disable/unload; see the [sidecar guide](docs/sidecar.md).
 
 Install **this checkout or its packed tarball**, not the upstream npm version below. Category routing is opt-in. Start with the [routing example](npm-package/preset/examples/routing.json) (installed: `preset/examples/routing.json`); replace placeholders with authorized provider/model IDs. See the [operator guide](docs/orchestration.md), [source and license audit](docs/upstreams.md) and [benchmark protocol](docs/benchmark.md) in the source distribution. Historical matrix and live-model results below describe upstream Slim, not this fork.
 
