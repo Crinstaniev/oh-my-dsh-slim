@@ -1,6 +1,8 @@
 # oh-my-dsh-slim
 
-**Cost-aware fork · 0.9.0-cost.2 · based on Slim 0.8.10**
+**Cost-aware fork · 0.9.0-cost.3 · based on Slim 0.8.10**
+
+**Role models:** Open the Slim settings card, select a delegation configuration and choose a provider, model and supported reasoning effort for each role. Save the edited roles together. The provider/model lists come from the live host catalog; discovery is not an authorization grant. These bindings apply to regular role delegation, not the main session or category-based plan routing.
 
 Enable **Collect local usage** on the Slim settings card to start the bundled collector. It is off by default and stops on disable/unload; see the [sidecar guide](docs/sidecar.md).
 

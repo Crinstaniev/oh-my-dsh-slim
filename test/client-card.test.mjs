@@ -516,14 +516,57 @@ console.log('\n[create-from-profile snapshot baseline]');
   draft.roles.fixer.model = 'flash';
   const defaultsEffective = card.mergeProfileConfig(BASE, {});
   const doc = card.draftToConfig(draft, gptDoc, defaultsEffective);
-  check(doc.presets.p.oracle?.model === 'gpt-pro' && doc.presets.p.oracle?.effort === 'max',
+  check(doc.roles.oracle.model === 'gpt-pro' && doc.roles.oracle.effort === 'max',
     'create-from-profile: source oracle overrides snapshotted');
-  check(doc.presets.p.designer?.model === 'gpt' && doc.presets.p.designer?.effort === 'max',
+  check(doc.roles.designer.model === 'gpt' && doc.roles.designer.effort === 'max',
     'create-from-profile: source designer overrides snapshotted');
-  check(doc.presets.p.fixer?.model === 'flash', 'create-from-profile: the edited field wins');
-  const buggy = card.draftToConfig(draft, gptDoc, gptEffective);
-  check(buggy.presets.p?.oracle === undefined && buggy.presets.p?.designer === undefined,
-    'regression guard: comparing against the source effective drops inherited overrides (the fixed bug)');
+  check(doc.roles.fixer.model === 'flash', 'create-from-profile: the edited field wins');
+  check(gptDoc.roles.fixer.model === 'gpt', 'creating a profile leaves its source document unchanged');
+}
+
+console.log('\n[compact and advanced persistence]');
+{
+  const base = JSON.parse(readFileSync(new URL('../npm-package/preset/defaults.json', import.meta.url), 'utf8'));
+  const p = base.preset;
+  const original = {
+    preset: p,
+    presets: { [p]: { oracle: { provider: 'legacy', model: 'hidden', effort: 'high', enabled: false } },
+      other: { fixer: { tools: ['read'] } } },
+    roles: { oracle: { provider: 'compact', model: 'older', maxTokens: 800, tools: ['read'], deny: ['bash'] } },
+    advanced: { roles: { oracle: { model: 'current', effort: 'low', deny: ['glob'], personaAppend: 'Stay brief.' } } },
+    orchestrator: { effort: 'max' }, mcpServers: {}, usageCollection: true,
+  };
+  const effective = card.mergeProfileConfig(base, original);
+  const draft = card.buildDraft(effective, effective.advanced, base);
+  const role = draft.roles.oracle;
+  check(role.provider === 'compact' && role.model === 'current' && role.enabled === true
+    && role.effort === 'low' && role.maxTokens === 800, 'advanced overrides compact; compact hides entire legacy role');
+  check(JSON.stringify(card.buildDraft(original, undefined, base)) === JSON.stringify(draft),
+    'bundled raw and named merged configs render identical role fields');
+  check(card.planUserOps(base, original, draft).length === 0, 'mixed-shape config plans no unrelated writes');
+  Object.assign(role, { provider: 'next', model: 'new' });
+  const paths = card.planUserOps(base, original, draft).map(op => op.path.join('.')).sort();
+  check(paths.join(',') === 'advanced.roles.oracle.model,roles.oracle.provider', 'write each route half to its winning layer');
+  const saved = card.draftToConfig(draft, original, base);
+  const expected = structuredClone(original);
+  delete expected.usageCollection;
+  expected.roles.oracle.provider = 'next';
+  expected.advanced.roles.oracle.model = 'new';
+  check(JSON.stringify(saved) === JSON.stringify(expected), 'named save preserves untouched layers, tools, deny and other presets, but not usage collection');
+  validateConfigDocument(saved);
+  const reloaded = card.buildDraft(saved, undefined, base);
+  check(reloaded.roles.oracle.model === 'new' && reloaded.roles.oracle.provider === 'next', 'reopen named profile on changed route');
+  Object.assign(reloaded.roles.oracle, { provider: undefined, model: undefined, effort: undefined });
+  const cleared = card.draftToConfig(reloaded, saved, base);
+  delete expected.roles.oracle.provider;
+  delete expected.roles.oracle.model;
+  delete expected.advanced.roles.oracle.model;
+  delete expected.advanced.roles.oracle.effort;
+  check(JSON.stringify(cleared) === JSON.stringify(expected), 'inherit clears all active route fields, retaining shadowed preset and permissions');
+  const inherited = card.buildDraft(cleared, undefined, base).roles.oracle;
+  check(inherited.provider === undefined && inherited.model === undefined && inherited.effort === undefined,
+    'reopen after clearing does not resurrect a stale compact or legacy route');
+  validateConfigDocument(cleared);
 }
 
 console.log('\n[profile RPC adapter]');
@@ -789,39 +832,77 @@ console.log('\n[model-scoped effort options (flash+medium regression)]');
 
 console.log('\n[model inherit (issue #11)]');
 {
-  const catalog = [{ id: 'prov', name: 'Provider', models: [{ id: 'm1', name: 'One' }, { id: 'm2', name: 'Two' }] }];
-  const selectOf = (props) => card.ModelSelect({ groups: catalog, status: 'ready', t: (key) => key, ...props });
-  const optionsOf = (el) => (Array.isArray(el.children) ? el.children.flat() : [el.children]).filter(Boolean);
-  const inheritOption = (el) => optionsOf(el).find((node) => node.type === 'option' && node.props.value === '');
-
-  const empty = selectOf({ provider: undefined, model: undefined, onChange: () => {} });
-  check(empty.props.value === '', 'an unconfigured role selects the inherit option');
-  check(empty.props.style.background === 'var(--dsw-alias-bg-layer-3)',
-    'the model select paints an opaque surface (the native popup inherits it — issue #12)');
-  check(inheritOption(empty)?.children?.includes('modelInherit') === true,
-    'the inherit option is always present and labelled (no more "no models found" as the value)');
-
-  const pinned = selectOf({ provider: 'prov', model: 'm1', onChange: () => {} });
-  check(pinned.props.value === 'prov/m1', 'a pinned route still selects its catalog entry');
-
-  const calls = [];
-  const clearing = selectOf({ provider: 'prov', model: 'm1', onChange: (...args) => calls.push(args) });
-  clearing.props.onChange({ target: { value: '' } });
-  check(calls.length === 1 && calls[0][0] === undefined && calls[0][1] === undefined,
-    'picking inherit clears BOTH halves (the only way back from a pinned model)');
-
-  const chosen = [];
-  selectOf({ provider: undefined, model: undefined, onChange: (...args) => chosen.push(args) })
-    .props.onChange({ target: { value: 'prov/m2' } });
-  check(chosen[0]?.[0] === 'prov' && chosen[0]?.[1] === 'm2', 'picking a catalog entry pins both halves');
-
-  const broken = selectOf({ provider: undefined, model: undefined, status: 'error', onChange: () => {} });
-  const notice = optionsOf(broken).find((node) => node.type === 'option' && node.props.value === '__catalog__');
-  check(broken.props.value === '' && notice?.props.disabled === true && notice.children.includes('modelsError'),
-    'a missing catalog is a disabled notice, not the selected value');
-
-  const unknown = selectOf({ provider: 'ghost', model: 'g9', onChange: () => {} });
-  check(unknown.props.value === 'ghost/g9', 'an off-catalog configured route still renders its current value');
+  const groups = [
+    { id: 'prov', name: 'Provider', models: [{ id: 'm1', name: 'One' }, { id: 'org/m2', name: 'Two', reasoning: { efforts: [{ id: 'high' }] } }] },
+    { id: 'other', name: 'Other', models: [{ id: 'third', name: 'Third' }] },
+    { id: 'empty', name: 'Empty', models: [] },
+  ];
+  const base = structuredClone(BASE);
+  for (const id of ['oracle', 'fixer']) {
+    delete base.presets.p[id].provider;
+    delete base.presets.p[id].model;
+    base.presets.p[id].effort = 'none';
+  }
+  const draft = card.buildDraft(base, undefined, base);
+  const roles = draft.roles;
+  // Expand the real row and its child components to the native controls.
+  const nodes = function* (node) {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const child of node) yield* nodes(child); return; }
+    if (typeof node.type === 'function') {
+      yield* nodes(node.type({ ...node.props, children: node.children })); return;
+    }
+    yield node;
+    yield* nodes(node.children);
+  };
+  const selects = (roleId = 'oracle', status = 'ready') => [...nodes(card.RoleRow({
+    roleId, draft, groups: status === 'ready' ? groups : [], modelsStatus: status,
+    t: key => key, onChange: (id, patch) => Object.assign(roles[id], patch),
+  }))].filter(node => node.type === 'select');
+  const options = el => [...nodes(el.children)].filter(node => node.type === 'option');
+  const change = (el, value) => el.props.onChange({ target: { value } });
+  let [provider, model] = selects();
+  check(provider.props.value === '' && model.props.disabled && options(provider)[0].children.includes('modelInherit'),
+    'the provider shows follow-main until pinned, with no unpaired model selector');
+  check([provider, model].every(el => el.props.style.background === 'var(--dsw-alias-bg-layer-3)'), 'both native popups use the opaque card surface (issue #12)');
+  check(options(provider).find(o => o.props.value === 'empty').props.disabled, 'empty providers cannot create a partial route');
+  change(provider, 'prov');
+  [provider, model] = selects();
+  check(roles.oracle.provider === 'prov' && roles.oracle.model === 'm1', 'choosing a provider drafts a complete route');
+  check(options(model).map(o => o.props.value).join(',') === 'm1,org/m2' && selects().length === 2,
+    'only selected provider models appear, without effort for a text-only model');
+  change(model, 'org/m2');
+  check(selects()[1].props.value === 'org/m2' && options(selects()[2]).map(o => o.props.value).join(',') === 'none,high',
+    'model IDs are opaque and effort choices follow the selected model');
+  change(selects()[2], 'high');
+  change(selects('fixer')[0], 'other');
+  check(roles.oracle.effort === 'high' && roles.fixer.model === 'third' && roles.oracle.model === 'org/m2', 'edits across roles coexist in the draft');
+  const writes = [];
+  const batch = card.planUserOps(base, {}, draft);
+  await card.writeSettings({ mutate: async ops => { writes.push(ops); return true; } }, batch, 1);
+  check(writes.length === 1 && writes[0].filter(op => op.path[0] === 'presets').map(op => op.path.slice(2).join('.') + '=' + op.value).sort().join(',')
+    === 'fixer.model=third,fixer.provider=other,oracle.effort=high,oracle.model=org/m2,oracle.provider=prov', 'one batch saves both role routes and effort');
+  change(selects()[0], 'other');
+  [provider, model] = selects();
+  check(model.props.value === 'third' && options(model).length === 1 && selects()[2].props.value === '',
+    'switching providers replaces the old model and exposes a stale effort for correction');
+  change(selects()[2], 'none');
+  check(selects().length === 2, 'correcting a stale effort hides the unavailable effort control');
+  change(selects()[0], '');
+  check(roles.oracle.provider === undefined && roles.oracle.model === undefined && roles.oracle.effort === 'none', 'follow-main clears both halves and inherited effort');
+  check(selects('observer').every(s => s.props.disabled), 'locked observer remains read-only');
+  const missing = selects('oracle', 'error')[0];
+  check(missing.props.value === '' && options(missing).some(o => o.props.disabled && o.children.includes('modelsError')), 'catalog error is a notice rather than the selected route');
+  roles.oracle = { provider: 'prov', model: 'retired' };
+  [provider, model] = selects();
+  check(provider.props.value === 'prov' && model.props.value === 'retired' && options(model).some(o => o.props.value === 'retired'),
+    'a retired model stays selected alongside its provider’s live models');
+  roles.oracle = { provider: 'ghost', model: 'g9' };
+  for (const status of ['ready', 'error', 'loading']) {
+    [provider, model] = selects('oracle', status);
+    check([provider, model].every(s => options(s).some(o => o.props.value === s.props.value))
+      && provider.props.value === 'ghost' && model.props.value === 'g9', 'off-catalog selections remain visible: ' + status);
+  }
 
   // Half a route is unreachable: the editor drafts it as inherit, and saving
   // clears both halves instead of persisting a value the runtime would drop.
@@ -997,7 +1078,7 @@ console.log('\n[rc.2 contract + baseline preservation]');
     const end = text.indexOf('\n    }\n', at);
     return end < 0 ? undefined : text.slice(at, end + '\n    }\n'.length);
   };
-  const currentModelSelect = functionBlock(source, 'ModelSelect');
+  const currentModelSelect = functionBlock(source, 'RouteSelects');
   const legacyModelSelect = functionBlock(legacy, 'ModelSelect');
   // Field gained a `grow` switch: the horizontal default became conditional so
   // a field inside a COLUMN container does not reserve a 160px-tall row.
@@ -1052,7 +1133,7 @@ console.log('\n[rc.2 contract + baseline preservation]');
     }
     // The default-profile selection now rejects ids outside the roster, and
     // profileSaveMode replaces the old inline bundled/custom branch.
-    for (const name of ['normalizeProfileRoster', 'resolveInitialSelection']) {
+    for (const name of ['normalizeProfileRoster', 'resolveInitialSelection', 'planUserOps', 'mergeProfileConfig', 'draftToConfig']) {
       const current = extractHelper(out, name);
       const previous = extractHelper(legacy, name);
       if (current !== undefined && previous !== undefined) out = out.replace(current, previous);

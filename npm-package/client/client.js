@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
     // no build step or package metadata, so this is a literal; T0 and
     // client-card.test.mjs compare it with package.json so a release bump
     // cannot silently leave the header stale.
-    const VERSION = '0.9.0-cost.2';
+    const VERSION = '0.9.0-cost.3';
     const UPSTREAM_ROLE_IDS = ['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer'];
     const COUNCILLOR_ROLE_IDS = ['councillor-alpha', 'councillor-beta', 'councillor-gamma'];
     // Council's synthesizer has no user-facing enable switch: it is active
@@ -296,6 +296,9 @@ window.__ModuleLoader__.load({
       desc: '专家角色Subagent委派预设和设置。',
       orchestratorNote: 'orchestrator 即当前会话主模型：在对话输入框的模型选择器中更换，默认模型在 设置-模型 维护。未单独选模型/档位的角色跟随它；固定档位不被主模型支持时会在委派时退回会话档位。',
       enabled: '启用',
+      roleRoutes: '角色模型',
+      roleRoutesHint: '可一次保存多个角色的更改。这里不会修改主对话模型；slim_run_plan 使用独立的类别路由。',
+      provider: '提供商',
       model: '模型',
       modelInherit: '继承会话模型（跟随主模型）',
       effort: '思考强度',
@@ -322,6 +325,7 @@ window.__ModuleLoader__.load({
       resetDone: '已恢复默认',
       effectiveHint: '模型、思考强度与温度保存后对当前会话立即生效；token 上限与角色启停从新会话开始生效。',
       readOnly: '当前连接只读，无法在此修改配置。',
+      reloadCatalog: '刷新模型列表', catalogPartial: '未能加载的提供商：',
       modelsLoading: '模型目录加载中…',
       modelsEmpty: '未发现可用模型：请先在 设置-模型 导入 provider。',
       modelsError: '模型目录不可用（当前会话/宿主未提供枚举）；已配置的模型值可正常查看与保存。',
@@ -399,6 +403,9 @@ window.__ModuleLoader__.load({
       desc: 'Expert-role subagent delegation preset and settings.',
       orchestratorNote: 'The orchestrator is the session\u2019s main model: change it in the composer\u2019s model picker; defaults live in Settings \u2192 Models. Roles without their own model or level follow it; a fixed level the model does not offer falls back to the session\u2019s level.',
       enabled: 'Enabled',
+      roleRoutes: 'Role models',
+      roleRoutesHint: 'Save changes to multiple roles together. These routes do not change the main model; slim_run_plan uses its own category mappings.',
+      provider: 'Provider',
       model: 'Model',
       modelInherit: 'Inherit session model (follows the main model)',
       effort: 'Reasoning effort',
@@ -425,6 +432,7 @@ window.__ModuleLoader__.load({
       resetDone: 'Reset to defaults',
       effectiveHint: 'Model, effort and temperature apply to the current session immediately after saving; token budget and role toggles apply to new sessions.',
       readOnly: 'This connection is read-only; configuration cannot be edited here.',
+      reloadCatalog: 'Refresh models', catalogPartial: 'Unavailable providers: ',
       modelsLoading: 'Loading model catalog\u2026',
       modelsEmpty: 'No models found: import a provider under Settings \u2192 Models first.',
       modelsError: 'Model catalog unavailable (this session/host exposes no enumeration); configured model values still render and save.',
@@ -534,28 +542,24 @@ window.__ModuleLoader__.load({
      */
     function buildDraft(value, advanced, base) {
       const presetName = value?.preset ?? base?.preset ?? 'my-dsh-slim-default';
-      const basePreset = base?.presets?.[presetName] ?? {};
+      const basePreset = base?.presets?.[presetName] ?? base?.presets?.[base?.preset] ?? {};
       const roles = {};
       for (const roleId of ROLE_IDS) {
-        const presetRole = value?.presets?.[presetName]?.[roleId] ?? {};
-        const baseRole = basePreset[roleId] ?? {};
-        const adv = advanced?.roles?.[roleId] ?? base?.advanced?.roles?.[roleId] ?? {};
-        // A route is provider AND model, or neither (issue #11). A half route
-        // is unreachable — never pair one provider's id with another
-        // provider's model — so the editor renders it as "inherit" and the
-        // next save clears both fields.
-        const provider = presetRole.provider ?? baseRole.provider;
-        const model = presetRole.model ?? baseRole.model;
+        // Compact entries replace the whole legacy role before advanced overrides.
+        const selected = value?.roles?.[roleId] ?? value?.presets?.[presetName]?.[roleId];
+        const role = { ...basePreset[roleId], ...selected,
+          ...base?.advanced?.roles?.[roleId], ...(advanced ?? value?.advanced)?.roles?.[roleId] };
+        const { provider, model } = role;
         const routed = typeof provider === 'string' && provider !== ''
           && typeof model === 'string' && model !== '';
         roles[roleId] = {
-          enabled: presetRole.enabled ?? baseRole.enabled ?? true,
+          enabled: role.enabled ?? true,
           provider: routed ? provider : undefined,
           model: routed ? model : undefined,
-          effort: presetRole.effort ?? baseRole.effort,
-          maxTokens: adv.maxTokens,
-          temperature: adv.temperature,
-          personaAppend: adv.personaAppend,
+          effort: role.effort,
+          maxTokens: role.maxTokens,
+          temperature: role.temperature,
+          personaAppend: role.personaAppend,
         };
       }
       return { preset: presetName, roles, ...(value?.routing?.enabled ? { routingMode: value.routing.mode } : {}) };
@@ -571,49 +575,30 @@ window.__ModuleLoader__.load({
     function planUserOps(base, user, draft) {
       const ops = [];
       const presetName = draft.preset;
+      const defaults = buildDraft({ preset: presetName }, undefined, base).roles;
       if (draft.routingMode && draft.routingMode !== (user?.routing?.mode ?? base?.routing?.mode)) {
         ops.push({ op: 'set', path: ['routing', 'mode'], value: draft.routingMode });
       }
       for (const roleId of ROLE_IDS) {
-        const d = draft.roles?.[roleId] ?? {};
-        for (const field of PRESET_FIELDS) {
-          // council.enabled is derived from the seats; never write it.
+        const d = draft.roles?.[roleId];
+        if (!d) continue;
+        const selected = user?.roles?.[roleId] !== undefined
+          ? ['roles', roleId] : ['presets', presetName, roleId];
+        for (const field of [...PRESET_FIELDS, ...ADVANCED_FIELDS, ...ADVANCED_TEXT_FIELDS]) {
           if (field === 'enabled' && DERIVED_ENABLED_ROLES.has(roleId)) continue;
-          const path = ['presets', presetName, roleId, field];
-          const dv = d[field];
-          const bv = getPath(base, path);
-          const uv = getPath(user, path);
-          if (dv === undefined || deepEqualJson(dv, bv)) {
-            if (uv !== undefined) ops.push({ op: 'unset', path });
-          } else if (!deepEqualJson(uv, dv)) {
-            ops.push({ op: 'set', path, value: dv });
-          }
-        }
-        for (const field of ADVANCED_FIELDS) {
-          const path = ['advanced', 'roles', roleId, field];
-          // The draft holds what the input element reports: a STRING, and ''
-          // once the user clears it. The namespace document requires a
-          // positive integer, so writing the raw value rejected the whole
-          // document — the save looked impossible even after the field was
-          // emptied. Coerce here (the card already gates saving on a valid
-          // number) and treat an empty box as "unset".
+          const paths = [[...selected, field], ['advanced', 'roles', roleId, field]];
+          const present = paths.filter(path => getPath(user, path) !== undefined);
+          const current = present.length ? getPath(user, present[present.length - 1]) : defaults[roleId][field];
           const raw = d[field];
-          const dv = raw === undefined || raw === '' ? undefined : parseAdvancedNumber(raw, field);
-          const uv = getPath(user, path);
-          if (dv === undefined || dv === null) {
-            if (uv !== undefined) ops.push({ op: 'unset', path });
-          } else if (!deepEqualJson(uv, dv)) {
-            ops.push({ op: 'set', path, value: dv });
-          }
-        }
-        for (const field of ADVANCED_TEXT_FIELDS) {
-          const path = ['advanced', 'roles', roleId, field];
-          const dv = d[field];
-          const uv = getPath(user, path);
-          if (dv === undefined || dv === '') {
-            if (uv !== undefined) ops.push({ op: 'unset', path });
-          } else if (!deepEqualJson(uv, dv)) {
-            ops.push({ op: 'set', path, value: dv });
+          const value = raw === '' ? undefined : ADVANCED_FIELDS.includes(field) ? parseAdvancedNumber(raw, field) : raw;
+          if (value === null || deepEqualJson(current, value)) continue;
+          if (value === undefined || deepEqualJson(value, defaults[roleId][field])) {
+            // Clear all active layers: an older override underneath the winner
+            // must not reappear when the document is reloaded.
+            for (const path of present) ops.push({ op: 'unset', path });
+          } else {
+            const path = present[present.length - 1] ?? paths[PRESET_FIELDS.includes(field) ? 0 : 1];
+            ops.push({ op: 'set', path, value });
           }
         }
       }
@@ -719,7 +704,7 @@ window.__ModuleLoader__.load({
         : typeof base?.preset === 'string'
           ? base.preset
           : 'my-dsh-slim-default';
-      const basePreset = base?.presets?.[presetName] ?? {};
+      const basePreset = base?.presets?.[presetName] ?? base?.presets?.[base?.preset] ?? {};
       // Role-level merge: an override document supplies ONE field per role and
       // must not shadow the rest of the base role it inherits.
       const inherited = config.presets?.[presetName] ?? {};
@@ -728,8 +713,7 @@ window.__ModuleLoader__.load({
       for (const roleId of ROLE_IDS) {
         mergedRoles[roleId] = {
           ...(basePreset[roleId] ?? {}),
-          ...(inherited[roleId] ?? {}),
-          ...(compact[roleId] ?? {}),
+          ...(compact[roleId] ?? inherited[roleId] ?? {}),
         };
       }
       return {
@@ -738,6 +722,7 @@ window.__ModuleLoader__.load({
         ...(config.routing ? { routing: cloneJson(config.routing) } : {}),
         presets: {
           ...(base?.presets ?? {}),
+          ...(config.presets ?? {}),
           [presetName]: {
             ...basePreset,
             ...inherited,
@@ -853,48 +838,29 @@ window.__ModuleLoader__.load({
 
     /**
      * Serialize one draft into the profile configuration document the host
-     * persists as profile.json. Only fields differing from the referenced
-     * baseline are written (unset = inherit the bundled defaults), so resetting
-     * a profile to defaults saves an empty document.
+     * persists as profile.json. Apply the same field-level operations as the
+     * bundled editor, retaining unrelated settings and shadowed role entries.
      */
     function draftToConfig(draft, original, baseline) {
-      const config = profileConfig(original);
-      const preset = typeof draft?.preset === 'string' ? draft.preset : (config.preset ?? 'my-dsh-slim-default');
-      const effective = baseline ?? config;
-      // Compare against the editor's own view of the baseline: a draft built
-      // from buildDraft(effective) yields exact equality for untouched fields,
-      // so only genuine overrides are persisted (unset = inherit defaults).
-      const baselineDraft = buildDraft(effective, effective?.advanced, baseline ?? config);
-      const out = {
-        preset,
-        mcpServers: config.mcpServers ?? {},
-        ...(config.routing ? { routing: { ...cloneJson(config.routing), ...(draft?.routingMode ? { mode: draft.routingMode } : {}) } } : {}),
-        presets: {},
-        advanced: { roles: {} },
-      };
-      for (const roleId of ROLE_IDS) {
-        const role = draft?.roles?.[roleId] ?? {};
-        const baseRole = baselineDraft.roles[roleId] ?? {};
-        const record = {};
-        for (const field of PRESET_FIELDS) {
-          if (field === 'enabled' && DERIVED_ENABLED_ROLES.has(roleId)) continue;
-          const value = role[field];
-          if (value === undefined || deepEqualJson(value, baseRole[field])) continue;
-          record[field] = value;
+      // Start from the source document rather than rebuilding only the card's
+      // visible fields. A named profile must never acquire host preferences.
+      const out = profileConfig(original);
+      delete out.usageCollection;
+      delete out.presetId;
+      delete out.verbose;
+      out.preset = draft?.preset ?? out.preset ?? 'my-dsh-slim-default';
+      out.presets ??= {};
+      for (const op of planUserOps(baseline, out, draft)) {
+        let parent = out;
+        for (const key of op.path.slice(0, -1)) {
+          if (!Object.hasOwn(parent, key)) Object.defineProperty(parent, key, {
+            value: {}, enumerable: true, configurable: true, writable: true,
+          });
+          parent = parent[key];
         }
-        if (Object.keys(record).length > 0) out.presets[preset] = { ...(out.presets[preset] ?? {}), [roleId]: record };
-        const advanced = {};
-        for (const field of ADVANCED_FIELDS) {
-          const value = role[field];
-          if (value === undefined || value === '' || deepEqualJson(value, baseRole[field])) continue;
-          advanced[field] = parseAdvancedNumber(value, field);
-        }
-        for (const field of ADVANCED_TEXT_FIELDS) {
-          const value = role[field];
-          if (value === undefined || value === '' || deepEqualJson(value, baseRole[field])) continue;
-          advanced[field] = value;
-        }
-        if (Object.keys(advanced).length > 0) out.advanced.roles[roleId] = advanced;
+        const field = op.path[op.path.length - 1];
+        if (op.op === 'unset') delete parent[field];
+        else parent[field] = op.value;
       }
       return out;
     }
@@ -1027,55 +993,38 @@ window.__ModuleLoader__.load({
       border: `1px solid ${color.border}`, borderRadius: 8, padding: '0 8px', minWidth: 0, width: '100%',
     };
 
-    function ModelSelect({ groups, status, provider, model, onChange, disabled, t }) {
-      // A route is BOTH halves or neither (issue #11). A provider without a
-      // model cannot describe a reachable target, and filling the missing half
-      // from the session would pair one provider id with another provider's
-      // model id; such a value renders — and saves — as "inherit".
-      const routed = typeof provider === 'string' && provider !== ''
-        && typeof model === 'string' && model !== '';
-      const known = routed && groups.some((g) => g.id === provider && g.models.some((m) => m.id === model));
-      // Select values are the synthetic "<provider>/<modelId>" — the current
-      // value must use the SAME form or the browser falls back to the first
-      // option (found in GUI acceptance: oracle showed Flash instead of Pro).
-      const synthetic = routed ? `${provider}/${model}` : '';
-      const options = [
-        // Inherit is a first-class choice, not an empty state: it is what each
-        // role runs on until the user pins a model, and the only way BACK after
-        // pinning one. It stays available while the catalog loads, because
-        // following the session model needs no catalog at all.
-        React.createElement('option', { key: 'inherit', value: '' }, t('modelInherit')),
-      ];
-      if (routed && !known) {
-        options.push(React.createElement('option', { key: 'current', value: synthetic }, `${t('currentValueTag')}: ${synthetic}`));
-      }
-      for (const group of groups) {
-        options.push(React.createElement('optgroup', { key: group.id, label: group.name },
-          group.models.map((m) => React.createElement('option', { key: m.id, value: `${group.id}/${m.id}` }, m.name || m.id))));
-      }
-      // Catalog state is a NOTICE, not the selected value. The old placeholder
-      // doubled as both, so an inheriting role (or any role on a host that
-      // exposes no catalog) looked like an installation with no providers.
-      const notice = status === 'loading' ? t('modelsLoading')
-        : status === 'error' ? t('modelsError')
-          : groups.length === 0 ? t('modelsEmpty') : undefined;
-      if (notice !== undefined) {
-        options.push(React.createElement('option', { key: 'catalog', value: '__catalog__', disabled: true }, notice));
-      }
-      return React.createElement('select', {
-        value: synthetic, disabled,
-        onChange: (e) => {
-          const next = e.target.value;
-          // Clearing BOTH halves is what "inherit" persists as: the bundled
-          // profile writes two `unset` ops, a custom profile omits both fields,
-          // and the host then resolves the session's own model.
-          if (next === '') { onChange(undefined, undefined); return; }
-          if (!known && next === synthetic) return;
-          const slash = next.indexOf('/');
-          if (slash < 0) return;
-          onChange(next.slice(0, slash), next.slice(slash + 1));
-        }, style: { ...controlStyle, appearance: 'auto' },
-      }, options);
+    function RouteSelects({ groups, status, roleId, provider, model, onChange, disabled, t }) {
+      const routed = roleRouted({ provider, model });
+      const selected = routed ? groups.find((g) => g.id === provider) : undefined;
+      const models = selected?.models ?? [];
+      const notice = status === 'loading' ? t('modelsLoading') : status === 'error' ? t('modelsError')
+        : !groups.some((g) => g.models.length) ? t('modelsEmpty') : undefined;
+      const style = { ...controlStyle, appearance: 'auto' };
+      const currentOption = (id) => React.createElement('option', { value: id }, t('currentValueTag') + ': ' + id);
+      return React.createElement(React.Fragment, null,
+        React.createElement(Field, { label: t('provider') }, React.createElement('select', {
+          'aria-label': roleId + ' ' + t('provider'), value: routed ? provider : '', disabled, style,
+          onChange: (e) => {
+            const id = e.target.value;
+            if (!id) { onChange(undefined, undefined); return; }
+            // A provider change drafts a complete valid route, never half a route.
+            const first = groups.find((g) => g.id === id)?.models[0];
+            if (first) onChange(id, first.id);
+          },
+        }, React.createElement('option', { value: '' }, t('modelInherit')),
+        routed && !selected ? currentOption(provider) : null,
+        groups.map((g) => React.createElement('option', { key: g.id, value: g.id, disabled: !g.models.length }, g.name || g.id)),
+        notice ? React.createElement('option', { disabled: true }, notice) : null)),
+        React.createElement(Field, { label: t('model') }, React.createElement('select', {
+          'aria-label': roleId + ' ' + t('model'), value: routed ? model : '', disabled: disabled || !routed, style,
+          onChange: (e) => {
+            const id = e.target.value;
+            if (models.some((m) => m.id === id)) onChange(provider, id);
+          },
+        }, !routed ? React.createElement('option', { value: '' }, t('modelInherit')) : null,
+        routed && !models.some((m) => m.id === model) ? currentOption(model) : null,
+        models.map((m) => React.createElement('option', { key: m.id, value: m.id }, m.name || m.id)))),
+      );
     }
 
     /** The roster dropdown: existing profiles (default marker on the selected
@@ -1129,14 +1078,12 @@ window.__ModuleLoader__.load({
             style: { fontSize: 11, color: color.tertiary, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
           }, t(descKey)),
         ),
-        React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
-          React.createElement('div', { style: { flex: '1 1 auto', minWidth: 0 } },
-            React.createElement(ModelSelect, {
-              groups, status: modelsStatus, provider: role.provider, model: role.model, disabled: locked,
-              onChange: (provider, model) => onChange(roleId, roleModelPatch(provider, model)), t,
-            }),
-          ),
-          React.createElement('select', {
+        React.createElement('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 8, minWidth: 0 } },
+          React.createElement(RouteSelects, {
+            roleId, groups, status: modelsStatus, provider: role.provider, model: role.model, disabled: locked,
+            onChange: (provider, model) => onChange(roleId, roleModelPatch(provider, model)), t,
+          }),
+          (effortOptions.length > 1 || effortBad) ? React.createElement(Field, { label: t('effort') }, React.createElement('select', {
             // The select must never display a level the configuration does not
             // hold. With `value` absent from the options the browser falls back
             // to the FIRST option, which is exactly how the card showed "none"
@@ -1147,13 +1094,13 @@ window.__ModuleLoader__.load({
             // placeholder exists only for that mismatch: with no mismatch an
             // unset role selects the follow-session option, so the placeholder
             // is neither shown nor selectable.
-            value: effortSelectValue(role, effortBad), disabled: locked, 'aria-label': t('effort'),
+            value: effortSelectValue(role, effortBad), disabled: locked, 'aria-label': roleId + ' ' + t('effort'),
             onChange: (e) => onChange(roleId, { effort: e.target.value === '' ? undefined : e.target.value }),
-            style: { ...controlStyle, width: 120, flex: 'none' },
+            style: controlStyle,
           },
             effortBad ? React.createElement('option', { value: '', disabled: true }, t('effortPlaceholder')) : null,
             effortOptions.map((option) => React.createElement('option', { key: option.value, value: option.value }, effortLabel(option, t))),
-          ),
+          )) : null,
           React.createElement('button', {
             // The label is text, not just a glyph: an icon-only control
             // disappeared outright whenever the host renamed the icon set
@@ -1278,6 +1225,34 @@ window.__ModuleLoader__.load({
         error && React.createElement('small', { role: 'alert' }, t(error)));
     }
 
+    // A late result from an older request or connection cannot replace this catalog.
+    function modelCatalogReader(remote, publish) {
+      let mounted = false, generation = 0, timer;
+      const refresh = async () => {
+        if (!mounted) return;
+        const request = ++generation;
+        publish({status:'loading', groups:[], failures:[]});
+        let result;
+        try {
+          const response = await remote.session.modelCatalog();
+          if (!response?.ok || !Array.isArray(response.value?.groups)) throw new Error('catalog unavailable');
+          // Only expose IDs of failed providers, not adapter error strings.
+          const failures = (response.value.failures ?? []).map(f => f.id);
+          result = {status: !response.value.groups.length && failures.length ? 'error' : 'ready', groups:response.value.groups, failures};
+        } catch { result = {status:'error', groups:[], failures:[]}; }
+        if (mounted && request === generation) publish(result);
+      };
+      return {refresh, mount() {
+        mounted = true; void refresh();
+        const subscriptions = [];
+        const update = () => { clearTimeout(timer); timer = setTimeout(refresh, 150); };
+        for (const event of ['llm/adapters-updated','llm/models-updated','settings/document-updated','credentials/record-updated','credentials/reference-updated']) {
+          if (typeof remote?.$on === 'function') subscriptions.push(remote.$on(event, update));
+        }
+        return () => { mounted=false; generation++; clearTimeout(timer); for (const off of subscriptions) off(); };
+      }};
+    }
+
     function SettingsCard({ scope, connection, remote, t }) {
       const [snap, setSnap] = React.useState(scope.getSnapshot());
       React.useEffect(() => scope.subscribe(() => setSnap(scope.getSnapshot())), [scope]);
@@ -1302,36 +1277,10 @@ window.__ModuleLoader__.load({
       // and the profile name is the only proof of what is about to disappear.
       const [deleteModal, setDeleteModal] = React.useState({ open: false, profileId: undefined, displayName: '', revision: undefined, error: undefined });
       const [toast, setToast] = React.useState(null);
-      const [models, setModels] = React.useState({ status: 'loading', groups: [] });
-      const loadModels = React.useCallback(() => {
-        // DSH 0.1.2: the model catalog moved behind the host remote face
-        // (ctx.remote.session.modelCatalog()); 0.1.1's connection.api.llm is
-        // gone. Degrade to the error notice when the face is unavailable so
-        // the card still renders with configured values intact.
-        if (remote?.session?.modelCatalog === undefined) {
-          setModels({ status: 'error', groups: [] });
-          return;
-        }
-        Promise.resolve(remote.session.modelCatalog()).then((response) => {
-          if (response?.ok !== true || response.value === undefined) {
-            setModels({ status: 'error', groups: [] });
-            return;
-          }
-          const groups = (response.value.groups ?? []).map((group) => ({
-            id: group.id,
-            name: group.name,
-            models: group.models.map((model) => ({
-              id: model.id,
-              name: model.name,
-              // reasoning.efforts are the per-model supported effort levels;
-              // the effort dropdown and its mismatch check read them here.
-              ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
-            })),
-          }));
-          setModels({ status: 'ready', groups });
-        }).catch(() => setModels({ status: 'error', groups: [] }));
-      }, [remote]);
-      React.useEffect(() => { loadModels(); }, [loadModels]);
+      const [models, setModels] = React.useState({ status: 'loading', groups: [], failures: [] });
+      const catalog = React.useMemo(() => modelCatalogReader(remote, setModels), [remote]);
+      const loadModels = catalog.refresh;
+      React.useEffect(() => catalog.mount(), [catalog]);
 
       const writable = snap.writable === true;
       const effective = snap.value ?? EMPTY_EFFECTIVE;
@@ -1683,7 +1632,7 @@ window.__ModuleLoader__.load({
         setDraft(undefined);
         setProfileError(undefined);
         if (nextId === NEW_PROFILE_SENTINEL) {
-          setNewDraft(createNewProfileDraft(editEffective));
+          setNewDraft(createNewProfileDraft(isBundledProfile ? editEffective : (selectedProfile?.config ?? editEffective)));
           setSelectedId(NEW_PROFILE_SENTINEL);
         } else {
           setNewDraft(undefined);
@@ -1968,6 +1917,10 @@ window.__ModuleLoader__.load({
         actions,
         React.createElement('div', { style: { display: 'flex', gap: 6, fontSize: 12, color: color.secondary, background: color.hover, borderRadius: 8, padding: '6px 8px' } },
           t('orchestratorNote')),
+        React.createElement('strong', null, t('roleRoutes')),
+        React.createElement('span', { style: { fontSize: 12, color: color.secondary } }, t('roleRoutesHint')),
+        React.createElement('div', null, React.createElement(ui.Button, {variant:'outline', size:'sm', disabled:models.status==='loading', onClick:loadModels}, t('reloadCatalog')),
+          models.failures?.length ? React.createElement('small', {role:'status', style:{color:color.warn, marginLeft:8}}, t('catalogPartial') + models.failures.join(', ')) : null),
         roleRows,
         !writable ? React.createElement('div', { style: { display: 'flex', alignItems: 'center', gap: 6, color: color.warn, fontSize: 12 } },
           renderIcon(ui, ICON_WARNING, { size: 14 }), t('readOnly')) : null,
@@ -2040,9 +1993,10 @@ window.__ModuleLoader__.load({
     exports.draftToConfig = draftToConfig;
     exports.createProfileAdapter = createProfileAdapter;
     exports.unwrapProfileRpc = unwrapProfileRpc;
+    exports.modelCatalogReader = modelCatalogReader;
     exports.UsageCollection = UsageCollection;
     exports.ProfileSelect = ProfileSelect;
-    exports.ModelSelect = ModelSelect;
+    exports.RoleRow = RoleRow;
     exports.canSetDefault = canSetDefault;
     exports.canDeleteProfile = canDeleteProfile;
     exports.deleteErrorKey = deleteErrorKey;
