@@ -1,10 +1,10 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.6 · 异构路由开发版 · 基于 Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.7 · 异构路由开发版 · 基于 Slim 0.8.10**
 
-**Skill 委派：** 主代理指定已安装 Skill、目标、验收和工具，固定模型的子代理在自己的会话加载并独立执行，不需要给每个 Skill 写插件。参见[通用 Skill 执行员](docs/skill-delegation.md)。
+**Skill 委派：** Explorer、Fixer、Librarian、Oracle 和 Designer 都可接收 `skillTask`。主代理指定 Skill、目标、验收和工具；所选角色沿用自己的模型绑定，在子会话加载并执行。参见[现有角色执行 Skill](docs/skill-delegation.md)。
 
-**极简派工：** 支持可选的受限 Relay 执行员，以及仅在主会话适时出现的派工检查。无需开启团队合作。详见[配置、权限和使用示例](docs/delegation.md)。
+**Relay 委派：** 通过 Fixer 的 `relayTask` 在已登记机器上执行一次受限操作，沿用父会话的原生审批。无需单设 Relay 角色、另配模型或开启 Teams。参见[配置和使用示例](docs/delegation.md)。
 
 **快速配置角色模型：** 在 DSH 设置中展开 oh-my-dsh-slim，选定「委派配置」，在「角色模型」中逐行选择 Provider → 模型，需要时调整推理档位；可编辑多个角色后统一保存。选择「继承会话模型」可取消固定绑定。列表来自当前宿主实际可列出的模型，支持刷新；目录可见不等于已授权子代理使用。这里不会更改主会话模型或任务类别路由。
 
@@ -103,7 +103,7 @@ Persona 适配自 oh-my-opencode-slim（MIT © 2025 alvinunreal），保留署�
   固定模型时默认用该模型的默认上限，卡片「高级 → token 上限」留空即可，填了才生效（超过模型声明
   的默认值会被 clamp）；固定到另一个模型时不再继承主对话的上限。温度、工具、提示词、
   MCP 等角色属性不跟随，它们与模型能力无关。
-- 角色继承全局工具，只读角色 deny `edit`/`write`；全部角色 deny 控制类工具（`skill`、`job_kill`、
+- 普通委派中，角色继承全局工具，只读角色 deny `edit`/`write`；全部角色 deny 控制类工具（`skill`、`job_kill`、
   `job_list`、`job_output`、`todo_write`、`ask_user_question`），禁止继续委派（`maxDepth: 1`）。
 - **observer 预留但强制关闭**：委派提示是纯文本，宿主按主模型视觉能力门控粘贴图片。
   附件转发尚未支持时，请直接使用支持视觉的主模型。

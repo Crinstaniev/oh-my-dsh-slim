@@ -21,12 +21,15 @@
 // closed — the host's creation announcement rejects, so the delegation fails
 // instead of leaving an unconstrained oracle/explorer running.
 
+import { claimSkillChild, isSkillChild } from './skill-exec.js';
+import { installRelayChild, isRelayChild, markRelayConfined } from './relay-exec.js';
+import { TASK_ROLE_IDS } from './role-ids.js';
 import { routedBinding, routedFilter } from './routed-binding.js';
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
 import { ROLE_PERSONAS } from './preset.js';
 import {
-  ROLE_TABLE, composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleIdForAgent,
+  ROLE_TABLE, TASK_ONLY_TOOLS, composeRolePersona, effectiveRoleFilter, fitFilterToKnown, isSubagent, roleIdForAgent,
 } from './roles.js';
 
 export const name = 'omds-role-composition';
@@ -58,14 +61,18 @@ export function roleFilter(roleId, roleConfig = {}, definition = {}) {
 export async function composeChild(agent, ctx, scopeOf) {
   if (!isSubagent(agent) || applied.has(agent)) return 'skipped';
   const roleId = roleIdForAgent(agent);
-  if (roleId === undefined || ROLE_TABLE[roleId] === undefined) return 'skipped';
+  // Check reservations/markers BEFORE the roster. Old labels and a live
+  // reservation with a missing/altered label must not fall through as an
+  // unknown or ordinary child and inherit the parent's tools.
+  const skill = isSkillChild(agent), relay = isRelayChild(agent);
+  if (!skill && !relay && !ROLE_TABLE[roleId]) return 'skipped';
+  if (skill && relay) throw new Error('Ambiguous bounded role task');
   const preset = loadConfig(ctx);
   const roleConfig = preset.roles[roleId] ?? {};
   // `enabled` gates whether the delegation TOOL is mounted, not what an
   // already-mounted tool may create. A session that still holds a tool from an
   // older generation (the user disabled the role mid-session) must not produce
   // an unconstrained child: skipping here was a fail-open permission hole.
-  if (!['relay','skill-executor'].includes(roleId)) applied.add(agent);
 
   const section = composeRolePersona(roleId, ROLE_PERSONAS[roleId], roleConfig.personaAppend, undefined);
   try {
@@ -83,22 +90,20 @@ export async function composeChild(agent, ctx, scopeOf) {
     ctx.logger?.warn?.('oh-my-dsh-slim: role "%s": persona section failed: %s', roleId, String(error?.message ?? error));
   }
 
-  if (roleId === 'skill-executor') {
-    if (!roleConfig.enabled || !roleConfig.provider || !roleConfig.model) throw new Error('Skill executor requires an enabled role and explicit provider/model pin');
+  if (skill) {
+    const binding = claimSkillChild(agent);
+    if (roleId !== binding.roleId) throw new Error('Bound skill role mismatch');
     const { installSkillChild } = await import('./skill-child.js');
-    await installSkillChild(agent, ctx, scopeOf);
+    await installSkillChild(agent, ctx, scopeOf, binding);
     applied.add(agent);
     return 'ok';
   }
-  if (roleId === 'relay') {
-    if (!roleConfig.enabled || !roleConfig.provider || !roleConfig.model) throw new Error('Relay requires an enabled role and explicit provider/model pin');
-    const filter = roleFilter(roleId, roleConfig);
-    if (!filter.allow.includes('slim_relay_exec') || filter.deny?.includes('slim_relay_exec')) throw new Error('Relay wrapper denied by role policy');
-    const { installRelayChild, markRelayConfined } = await import('./relay-exec.js');
+  if (relay) {
+    const definition = installRelayChild(agent, ctx, scopeOf);
+    if (roleId !== 'fixer') throw new Error('Bound relay role mismatch');
     const { NativeToolExecutor } = await hostImport(ctx, '@deepseek-ai/dsh-tool-executor-native');
     const tools = agent.ctx.get('tools');
     tools.restrict({ allow: [] }); // own-scope tools (including the wrapper) are exempt
-    const definition = await installRelayChild(agent, ctx, scopeOf);
     confineRelayExecutor(agent, scopeOf(agent.ctx), tools, definition, new NativeToolExecutor(agent.ctx));
     markRelayConfined(agent);
     applied.add(agent);
@@ -107,12 +112,19 @@ export async function composeChild(agent, ctx, scopeOf) {
   const binding = routedBinding(agent);
   const base = roleFilter(roleId, roleConfig);
   const filter = binding ? routedFilter(binding, base) : base;
-  if (filter === undefined) return 'ok';
+  if (filter === undefined) { applied.add(agent); return 'ok'; }
   const tools = agent.ctx.get?.('tools') ?? agent.ctx.tools;
   const known = tools?.view?.(scopeOf(agent.ctx))?.restrictableNames;
   // No catch: this is the role's permission boundary. A host that cannot
   // enforce it must fail the delegation, not run the child unconstrained.
   tools.restrict(fitFilterToKnown(filter, known));
+  if (TASK_ROLE_IDS.includes(roleId)) {
+    // Own-scope registrations bypass restrict(). Even a late native relay
+    // or skill tool may not turn a plain role prompt into a bounded task.
+    if (typeof tools.guard === 'function') tools.guard(exec => TASK_ONLY_TOOLS.includes(exec.name) ? 'Ordinary role cannot execute a bounded task tool' : undefined);
+    else if (TASK_ONLY_TOOLS.some(n=>tools.get?.(n,scopeOf(agent.ctx)))) throw new Error('Host cannot guard scoped bounded task tools');
+  }
+  applied.add(agent);
   if (binding) { binding.composed = true; binding.session = agent.session; }
   return 'ok';
 }

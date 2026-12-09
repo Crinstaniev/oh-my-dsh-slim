@@ -28,7 +28,7 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     agent.session.append('subagent/model-selection-policy',{allowedModels:[worker]});
     toolSet=await tools.resolve({agent,signal,modelSelection:parentRoute});
     const args={action:'exec',machine:'fixture',command:'fixture-status',purpose:'Read synthetic status'};
-    const invoke=async(card=args)=> (await tools.execute({calls:[{type:'tool-call',id:randomUUID(),name:'subagent_relay',arguments:JSON.stringify(card)}],agent,toolSet,signal})).results[0].result;
+    const invoke=async(card=args)=> (await tools.execute({calls:[{type:'tool-call',id:randomUUID(),name:'subagent_fixer',arguments:JSON.stringify({relayTask:card})}],agent,toolSet,signal})).results[0].result;
     const first=await invoke(); assert.match(JSON.stringify(first),/NATIVE_TEST_RECEIPT/); assert.deepEqual(received,[{owner:agent.id,args}]);
     deny=true;const second=await invoke();assert.doesNotMatch(JSON.stringify(second),/NATIVE_TEST_RECEIPT/); assert.equal(received.length,1);assert.deepEqual(gates,[agent.id,agent.id]);
     deny=false;
@@ -37,7 +37,8 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
       const result=await invoke(card);
       assert.match(JSON.stringify(result),action==='get'?/blocked/:/NATIVE_TEST_RECEIPT/);assert.deepEqual(received.at(-1),{owner:agent.id,args:card});
     }
+    assert.equal(received.length,3); assert.deepEqual(gates,Array(4).fill(agent.id));
     assert.equal(seen.size,4);assert.ok(toolsByChild.every(v=>v.length===1&&v[0]==='slim_relay_exec'));
-    console.log('ISOLATED_RELAY_PASS: Flash workers; exact exec/put/get under parent native gate, rejection and blocked transfer preserved; no network');
+    console.log('ISOLATED_RELAY_PASS: pinned Fixer relayTask workers; exact exec/put/get under parent native gate, rejection and blocked transfer preserved; no network');
   } finally {toolSet?.dispose();await handle?.dispose();for(const fn of dispose.reverse())fn();}
 }

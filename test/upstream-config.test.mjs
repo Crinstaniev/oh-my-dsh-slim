@@ -21,6 +21,9 @@ const defaultDocument = JSON.parse(upstream('defaults.json'));
 const stripShippedDefaults = (roleId, role) => {
   if (!UPSTREAM_ROLE_IDS.includes(roleId) || role === null || typeof role !== 'object' || Array.isArray(role)) return role;
   const { provider, model, effort, ...rest } = role;
+  // The five task roles enforce the stock skill ban on *ordinary* children in
+  // effectiveRoleFilter instead. User-supplied denials still bind both modes.
+  if (roleId !== 'observer' && Array.isArray(rest.deny)) rest.deny = rest.deny.filter(n => n !== 'skill');
   return rest;
 };
 const stripRoutes = (preset) => Object.fromEntries(Object.entries(preset).map(([roleId, role]) => [roleId, stripShippedDefaults(roleId, role)]));
@@ -75,7 +78,7 @@ for (const [label, doc] of [
   assert.deepEqual(EFFORT_LEVELS, f.original.EFFORT_LEVELS);
 });
 
-test('bundled defaults keep every upstream key except the role route and effort, and add the council family', () => {
+test('bundled defaults keep every upstream key except the route, effort and ordinary-only skill denial, and add the council family', () => {
   const bundled = JSON.parse(readFileSync(new URL('../npm-package/preset/defaults.json', import.meta.url), 'utf8'));
   const bundledPreset = bundled.presets['my-dsh-normal'];
   const upstreamPreset = defaultDocument.presets['my-dsh-normal'];
@@ -85,11 +88,11 @@ test('bundled defaults keep every upstream key except the role route and effort,
   // comparison pins.
   assert.deepEqual({
     ...bundled,
-    presets: { ...bundled.presets, 'my-dsh-normal': Object.fromEntries(Object.keys(upstreamPreset).map(key => [key, stripShippedDefaults(key, bundledPreset[key])])) },
+    presets: { ...bundled.presets, 'my-dsh-normal': Object.fromEntries(Object.keys(upstreamPreset).map(key => [key, bundledPreset[key]])) },
   }, {
     ...defaultDocument,
     presets: { ...defaultDocument.presets, 'my-dsh-normal': stripRoutes(upstreamPreset) },
-  }, 'every upstream key except the role route and effort stays identical');
+  }, 'every upstream key except the route, effort and ordinary-only skill denial stays identical');
   for (const roleId of UPSTREAM_ROLE_IDS) {
     assert.equal(bundledPreset[roleId].provider, undefined, roleId + ': inherits the session model (no provider)');
     assert.equal(bundledPreset[roleId].model, undefined, roleId + ': inherits the session model (no model)');
@@ -106,6 +109,18 @@ test('bundled defaults keep every upstream key except the role route and effort,
   assert.equal(bundledPreset.council.enabled, false, 'synthesizer defaults off (derived from seats)');
   assert.deepEqual(bundledPreset.council.mcps, [], 'synthesizer has no MCP servers');
   assert.equal(bundledPreset.council.tools, undefined, 'synthesizer declares no user tool list');
+});
+
+test('upgrading a saved role configuration ignores retired bindings without transferring their permissions', t => {
+  const f = fixture(t);
+  const old = {provider:'former-provider',model:'former-model',enabled:true,tools:['bash']};
+  const doc = {roles:{'skill-executor':old,relay:old,fixer:{provider:'existing',model:'fixer-pin'}},
+    advanced:{roles:{'skill-executor':{deny:['read']},oracle:{deny:['skill']}}}};
+  f.save(doc); validateConfigDocument(doc);
+  const {roles} = loadConfig();
+  assert.ok(!Object.hasOwn(roles,'skill-executor') && !Object.hasOwn(roles,'relay'));
+  assert.equal(roles.fixer.model,'fixer-pin'); assert.equal(roles.explorer.model,undefined);
+  assert.equal(roles.fixer.tools,undefined); assert.ok(roles.oracle.deny.includes('skill'));
 });
 
 test('unknown named presets fail load and validation just like upstream', t => {

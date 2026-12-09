@@ -34,7 +34,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hostImport } from './bridge.js';
 import { patchRoleTool, patchRoleSection } from './role-wording.js';
-import { loadConfig, roleDefaults, bindProfileContext } from './config.js';
+import { loadConfig, bindProfileContext } from './config.js';
 
 /** Cordis plugin name. */
 export const name = 'omds-role-subagent';
@@ -47,12 +47,18 @@ export const name = 'omds-role-subagent';
  * `ctx.sessionProjections` through the context we hand it, and Cordis refuses
  * those reads unless this fiber injects them.
  */
-import { SKILL_TOOLS } from './skill-child-policy.js';
+import { TASK_ROLE_IDS } from './role-ids.js';
+import { skillTaskParameters } from './skill-child-policy.js';
+import { executeRoleSkill } from './skill-exec.js';
+import { executeRoleRelay, relayTaskParameters } from './relay-exec.js';
 
 export const inject = ['loader', 'tools', 'subagents', 'systemPrompt', 'sessionProjections'];
 
 /** Prefix of the machine-readable role marker carried inside every role persona. */
 export const ROLE_MARKER_PREFIX = 'oh-my-dsh-slim-role:';
+
+/** Native entries reserved for parent-authorized structured tasks. */
+export const TASK_ONLY_TOOLS = Object.freeze(['skill','relay_onboard','slim_relay_exec']);
 
 /** Stock background note, so a wrapped tool advertises the same lifecycle. */
 // Lifecycle, route-selection and provider wording are retained from the host
@@ -95,16 +101,6 @@ export const ROLE_TABLE = Object.freeze({
     toolName: 'subagent_observer',
     title: 'observer',
     description: "Visual analysis. Use for interpreting images, screenshots, and diagrams - extracts structured observations without loading raw files into main context. Requires a vision-capable model.",
-  }),
-  relay: Object.freeze({
-    roleId: 'relay', toolName: 'subagent_relay', title: 'relay',
-    fixedAllow: Object.freeze(['slim_relay_exec']),
-    description: 'Delegate one exact exec, put, or get on a saved relay machine. Native authorization and transfer review still apply. No independent shell, onboarding, or administration.',
-  }),
-  'skill-executor': Object.freeze({
-    roleId: 'skill-executor', toolName: 'subagent_skill_executor', title: 'skill-executor',
-    fixedAllow: Object.freeze(['skill', ...SKILL_TOOLS]),
-    description: 'Delegate one bounded task to an explicitly pinned worker using an installed skill and approved native tools.',
   }),
   'councillor-alpha': Object.freeze({
     roleId: 'councillor-alpha',
@@ -197,6 +193,9 @@ export function effectiveRoleFilter(roleId, roleConfig = {}, definition = {}) {
     allow = userAllow ?? rowAllow;
   }
   const deny = [...new Set([
+    // Exact task branches have their own, stricter executor. Plain delegation
+    // never gains the native skill loader or a way to make relay calls.
+    ...(TASK_ROLE_IDS.includes(roleId) ? TASK_ONLY_TOOLS : []),
     ...(Array.isArray(definition.deny) ? definition.deny : []),
     ...(Array.isArray(roleConfig.deny) ? roleConfig.deny : []),
   ])];
@@ -426,6 +425,7 @@ export function resolveRole(config, ctx) {
   return {
     row,
     roleId: row.roleId,
+    roleConfig,
     toolName,
     description: text(definition.description) ? definition.description : row.description,
     enabled: roleEnabled(config, roleConfig, shipped),
@@ -449,6 +449,46 @@ export function fitFilterToKnown(filter, known) {
   const names = new Set(known);
   return { ...(filter.allow === undefined ? {} : { allow: filter.allow.filter(name => names.has(name)) }), ...(filter.deny === undefined ? {} : { deny: filter.deny.filter(name => names.has(name)) }) };
 }
+// DSH rc.5 exposes raw JSON schemas; the stock executable still validates
+// its original required arguments. Older shapes retain ordinary delegation
+// unchanged (they cannot attest the bounded native execution contract).
+export function withRoleTasks(tool, roleId, handlers = {}) {
+  const kinds = ['skillTask','relayTask'];
+  const taskKind = args => kinds.find(k => args && Object.hasOwn(args,k));
+  const available = TASK_ROLE_IDS.includes(roleId) && tool.parameters?.type === 'object' &&
+    tool.parameters.properties?.prompt && tool.output?.schema && handlers.skillTask;
+  const allowed = available ? {skillTask:skillTaskParameters(roleId),
+    ...(roleId === 'fixer' && handlers.relayTask ? {relayTask:relayTaskParameters} : {})} : {};
+  const props = tool.parameters?.properties;
+  return {...tool, ...(available ? {
+    description:tool.description + ' Alternatively, pass ONLY skillTask (exact installed skill, goal, acceptance, least necessary tools). This form waits for a receipt; the pinned role loads the skill and owns the workflow, after parent approval or a matching standing grant. Do not duplicate or retry an uncertain action.' +
+      (allowed.relayTask ? ' Or pass ONLY relayTask to await one exact native-gated exec/put/get on a saved machine.' : ''),
+    parameters:{...tool.parameters,required:(tool.parameters.required ?? []).filter(n=>n!=='prompt' && n!=='description'),
+      properties:{...props,
+        description:{...props.description,description:(props.description?.description ?? 'Task label.')+' Required for ordinary delegation; omit for a structured task.'},
+        prompt:{...props.prompt,description:(props.prompt.description ?? 'Ordinary delegation prompt.')+' Required for ordinary delegation; omit for a structured task.'},
+        ...allowed}},
+    output:{...tool.output,schema:{oneOf:[tool.output.schema,{type:'string'}]},
+      render:(args,value)=>taskKind(args) ? [{type:'text',text:value}] : tool.output.render(args,value),
+      ...(tool.output.presentationMeta ? {presentationMeta:(args,value)=>taskKind(args) ? {} : tool.output.presentationMeta(args,value)} : {})},
+    isConcurrencySafe:args=>!taskKind(args) && (tool.isConcurrencySafe?.(args) ?? false),
+  } : {}),
+    execute(args,exec) {
+      const kind=taskKind(args);
+      if (!kind) {
+        // Structured calls omit stock fields; ordinary calls still require every
+        // field from the original host schema before a child can be created.
+        if (available) for (const key of tool.parameters.required ?? []) {
+          if (!args || !Object.hasOwn(args,key)) throw new Error('Missing ordinary delegation argument: '+key);
+        }
+        return tool.execute(args,exec);
+      }
+      if (!Object.hasOwn(allowed,kind)) throw new Error(kind+' is not supported by this role or host');
+      if (Reflect.ownKeys(args).length!==1) throw new Error('Pass only '+kind+', without other task or stock arguments');
+      return handlers[kind](args[kind],exec);
+    }};
+}
+
 export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
   const wrapAgent = (agent) => {
     if (!agent || typeof agent !== 'object') return agent;
@@ -501,9 +541,10 @@ export function patchedContext(ctx, seen, wanted, agents = new WeakMap()) {
           const prefix = wanted.roleId + ROLE_LABEL_SEPARATOR;
           return args.description.startsWith(prefix) ? args : { ...args, description: prefix + args.description };
         };
-        return Reflect.apply(target.register, target, [{ ...patched,
+        const ordinary = { ...patched,
           execute: (args, exec) => wanted.execute ? wanted.execute(tool, withRoleLabel(args), exec) : tool.execute(withRoleLabel(args), exec),
-        }]);
+        };
+        return Reflect.apply(target.register, target, [withRoleTasks(ordinary,wanted.roleId,wanted.taskHandlers)]);
       };
     },
   };
@@ -617,7 +658,7 @@ async function loadStock(ctx) {
 export function createRolePlugin(rawConfig) {
   return {
     name,
-    inject: rawConfig?.definition?.roleId === 'skill-executor' ? [...inject,'skills','workingDirectory'] : inject,
+    inject,
     async apply(ctx) {
       bindProfileContext(ctx, rawConfig.profileId);
       const role = resolveRole(rawConfig, ctx);
@@ -625,16 +666,8 @@ export function createRolePlugin(rawConfig) {
         ctx.logger?.info?.('oh-my-dsh-slim: role "' + role.roleId + '" is disabled by configuration; its tool is not mounted');
         return;
       }
-      if (role.roleId === 'skill-executor') {
-        const { applySkillParent } = await import('./skill-exec.js');
-        return applySkillParent(ctx, role);
-      }
-      if (role.roleId === 'relay') {
-        // Remote capabilities need an awaited, parent-bound activation, not
-        // a continuable stock tool that can outlive the authorizing call.
-        const { applyRelayParent } = await import('./relay-exec.js');
-        return applyRelayParent(ctx, role);
-      }
+      const taskHandlers = { skillTask:(task,exec)=>executeRoleSkill(ctx,role,task,exec),
+        relayTask:(task,exec)=>executeRoleRelay(ctx,role,task,exec) };
       const stock = await loadStock(ctx);
       const seen = { patched: false };
       // Mount through Cordis so host registrations/listeners share the stock
@@ -644,7 +677,7 @@ export function createRolePlugin(rawConfig) {
         inject: stock.inject,
         apply(stockCtx) {
           const live = liveRoleDefaults(role, ctx);
-          const scoped = patchedContext(stockCtx, seen, { ...role, execute: live.execute });
+          const scoped = patchedContext(stockCtx, seen, { ...role, execute: live.execute, taskHandlers });
           if (isClass(stock)) return new stock(scoped, live.stock);
           return stock.apply(scoped, live.stock, undefined);
         },

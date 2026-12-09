@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
-const parentTool = 'subagent_skill_executor';
+const parentTool = 'subagent_fixer';
 const provider = 'smoke-local', flash = 'DeepSeek-V4.1-Flash', parentModel = 'parent-model';
 function* toolCall(name,args) {
   const id = randomUUID(), serialized = JSON.stringify(args);
@@ -47,8 +47,9 @@ export async function runSkillSmoke(ctx, registry, LlmAdapter) {
       if (sessionId === parentId) {
         assert.equal(model,parentModel);
         if (parentStep++ === 0) {
-          if (tools.some(t=>t.name==='run_code')) yield* toolCall('run_code',{code:'console.log(await tools.subagent_skill_executor('+JSON.stringify(card)+'))',description:'Exercise isolated skill fixture'});
-          else yield* toolCall(parentTool,card);
+          assert.ok(tools.some(t=>t.name===parentTool));
+          assert.ok(!tools.some(t=>['subagent_skill_executor','subagent_relay'].includes(t.name)));
+          yield* toolCall(parentTool,{skillTask:card});
         } else yield* stop();
       } else {
         assert.equal(model,flash);
@@ -108,7 +109,7 @@ export async function runSkillSmoke(ctx, registry, LlmAdapter) {
       const result=await turn(contract,'allowed-once',1); assert.ok(result.includes(receipt),result);
       const [childId,steps]=[...counts].at(-1);
       const report=JSON.parse(JSON.parse(result)[0].content[0].text);
-      assert.deepEqual([report.childId,report.model,report.state,report.retry,report.workerReport],[childId,flash,'worker-completed',false,receipt]);
+      assert.deepEqual([report.roleId,report.childId,report.provider,report.model,report.state,report.retry,report.workerReport],['fixer',childId,provider,flash,'worker-completed',false,receipt]);
       assert.deepEqual(report.calls.filter(c=>c.ok).map(c=>c.name),['skill','read']);
       assert.ok(childCalls.includes(childId)); assert.equal(steps.length,6);
       assert.ok(steps.every(s=>s.names.every(n=>['skill','read'].includes(n))));
@@ -136,6 +137,6 @@ export async function runSkillSmoke(ctx, registry, LlmAdapter) {
     assert.deepEqual(shellReport.calls.map(c=>[c.name,c.ok]),[['skill',true],['bash',false],['bash',true]]);
     const checksum=execFileSync('cksum',[filename],{cwd:workspace,encoding:'utf8'}).trim();
     assert.ok(shellOut.includes(checksum),shellOut); assert.ok(!fs.existsSync(path.join(workspace,'unauthorized.txt')));
-    console.log('ISOLATED_SKILL_EXECUTOR_PASS '+JSON.stringify({model:flash,freshWorkers:2,arbitrarySkill:skill,readReceipt:receipt,standingGrantShellChecksum:checksum,rejectedBeforeSpawn:true,unauthorizedSkillBlocked:true}));
+    console.log('ISOLATED_STRUCTURED_ROLE_SKILL_PASS '+JSON.stringify({model:flash,freshWorkers:2,arbitrarySkill:skill,readReceipt:receipt,standingGrantShellChecksum:checksum,rejectedBeforeSpawn:true,unauthorizedSkillBlocked:true}));
   } finally {await handle?.dispose();for(const fn of dispose.reverse())fn();}
 }

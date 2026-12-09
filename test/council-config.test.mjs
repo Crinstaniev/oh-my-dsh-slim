@@ -109,9 +109,10 @@ test('the synthesizer is tool-less no matter what the user writes', () => {
 test('upstream roles keep their historical filter shape', () => {
   const oracle = effectiveRoleFilter('oracle', { deny: ['edit', 'write'] });
   assert.equal(oracle.allow, undefined);
-  assert.deepEqual(oracle.deny, ['edit', 'write']);
-  assert.equal(effectiveRoleFilter('fixer', {}), undefined);
-  assert.deepEqual(effectiveRoleFilter('explorer', { tools: ['read', 'glob'] }), { allow: ['read', 'glob'] }, 'non-ceiling roles still accept a user allow list');
+  const reserved=['skill','relay_onboard','slim_relay_exec'];
+  assert.deepEqual(oracle.deny, [...reserved,'edit','write']);
+  assert.deepEqual(effectiveRoleFilter('fixer', {}), {deny:reserved});
+  assert.deepEqual(effectiveRoleFilter('explorer', { tools: ['read', 'glob'] }), { allow: ['read', 'glob'], deny:reserved }, 'ordinary roles still accept a user allow list, without task-only capabilities');
   // The role-composition wrapper must agree with resolveRole's helper.
   for (const [roleId, config, definition] of [
     ['oracle', { deny: ['edit'] }, {}],

@@ -42,7 +42,7 @@ test('schema rejects invalid types, metadata, unknown keys and broken references
 
 test('relay cannot be authorized through an ordinary routed plan', () => {
   const p = policy(); p.roles.relay = p.roles.fixer;
-  assert.throws(() => validateRouting(p), /relay requires its dedicated parent-authorized tool/);
+  assert.throws(() => validateRouting(p), /unknown or force-disabled role/);
   assert.equal(run(p, {role: 'relay', available: Object.values(p.profiles)}).reason, 'unknown-role');
 });
 

@@ -349,6 +349,9 @@ export function apply(ctx, config) {
       const owner = scope.scopeOf(ctx);
       if (owner === undefined || !exec?.agent?.ctx || !scope.scopeChainOf(scope.scopeOf(exec.agent.ctx)).includes(owner)) return next();
     }
+    // A structured role task returns a terminal receipt. Neither its real
+    // child UUID nor an external job ID in its text is a background child.
+    if (exec?.name?.startsWith('subagent_') && exec.arguments && ['skillTask','relayTask'].some(key=>Object.hasOwn(exec.arguments,key))) return next();
     if (exec?.agent && isDelegationTool(exec.name)) {
       const parentId = exec.agent.session?.id;
       if (typeof parentId === 'string') trackedParents.add(parentId);

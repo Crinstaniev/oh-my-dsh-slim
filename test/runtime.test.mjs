@@ -279,6 +279,17 @@ test('early-close listener leaves foreign composition delegations untracked', as
   assert.equal(harness.render(), '');
 });
 
+test('caller-awaited role task receipts do not create background settlement reminders',async()=>{
+  const h=earlyCloseHarness([]);
+  for(const kind of ['skillTask','relayTask']) {
+    const exec={name:'subagent_fixer',agent:h.agent,arguments:{[kind]:{}}};
+    await h.handlers.get('tools/pre-execute')(exec,async()=>{});
+    const result={content:[{type:'text',text:JSON.stringify({childId,state:'worker-completed'})}]};
+    assert.equal(await h.handlers.get('tools/post-execute')(exec,result,async()=>'unchanged'),'unchanged');
+    assert.equal(h.render(),'');
+  }
+});
+
 test('rc.2 direct running inventory stays active then late settle notice removes it', async () => {
   const harness = earlyCloseHarness([{ id: childId, kind: 'child', parentId, depth: 1, activity: 'running' }]);
   const exec = { name: 'subagent_explorer', agent: harness.agent, arguments: { description: 'Search files' } };

@@ -93,8 +93,7 @@ function warnHalfRoute(roleId, hasProvider) {
   halfRouteWarnings.add(roleId);
   process.stderr.write(
     'oh-my-dsh-slim: role "' + roleId + '" configures only ' + (hasProvider ? 'provider' : 'model') +
-    (['relay','skill-executor'].includes(roleId) ? '; bounded delegation requires an explicit provider/model pair' :
-      '; a model route needs both halves — inheriting the session model instead') + String.fromCharCode(10),
+    '; a model route needs both halves — inheriting the session model instead' + String.fromCharCode(10),
   );
 }
 
@@ -238,7 +237,7 @@ function validateRole(roleId, role, servers) {
   if (role.maxTokens !== undefined && (!Number.isSafeInteger(role.maxTokens) || role.maxTokens < 1)) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.maxTokens must be a positive integer');
   }
-  const knownTool = name => TOOL_NAMES.has(name) || (roleId === 'relay' && name === 'slim_relay_exec');
+  const knownTool = name => TOOL_NAMES.has(name) || (roleId === 'fixer' && name === 'relay_onboard');
   if (role.tools !== undefined && (!Array.isArray(role.tools) || role.tools.some((name) => !knownTool(name)))) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.tools contains an unknown global tool');
   }
@@ -251,7 +250,6 @@ function validateRole(roleId, role, servers) {
   // Council roles are read-only (seats) or tool-less (synthesizer). MCP tools
   // are appended to the child assembly by role-mcp.js outside tools.restrict,
   // so a configured mcps list would bypass that boundary entirely.
-  if (['relay','skill-executor'].includes(roleId) && role.mcps?.length) throw new Error(roleId + '.mcps is not supported');
   if (isCouncilRoleId(roleId) && Array.isArray(role.mcps) && role.mcps.length > 0) {
     throw new Error('oh-my-dsh-slim: ' + roleId + '.mcps is not supported: council roles cannot mount MCP tools (they would bypass the read-only/synthesis-only restriction)');
   }

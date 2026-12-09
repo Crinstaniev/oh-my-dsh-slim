@@ -213,7 +213,7 @@ test('a partial user override keeps the shipped role settings', async () => {
     assert.equal(roles.oracle.effort, undefined, 'a route-only override does not invent an effort');
     assert.deepEqual(
       roles.oracle.deny,
-      ['edit', 'write', 'skill', 'job_kill', 'job_list', 'job_output', 'todo_write', 'ask_user_question'],
+      ['edit', 'write', 'job_kill', 'job_list', 'job_output', 'todo_write', 'ask_user_question'],
       'the shipped deny list survives a route-only override',
     );
     assert.equal(roles.oracle.maxTokens, undefined, 'no role ships an output cap; the model owns it');
@@ -282,7 +282,9 @@ test('a route reaches the host only as a pair; effort only rides a pinned route'
     assert.equal(role.agentOptions.model, undefined, roleId + ': no model without a shipped route');
     assert.equal(role.agentOptions.reasoningEffort, undefined, roleId + ': no effort without an explicit setting');
     assert.equal(role.agentOptions.maxTokens, undefined, roleId + ': the output cap follows the session, not the role');
-    assert.deepEqual(role.toolFilter.deny, shipped[roleId].deny, roleId + ': deny reaches the tool filter');
+    const taskTools = ['explorer', 'fixer', 'librarian', 'oracle', 'designer'].includes(roleId)
+      ? ['skill', 'relay_onboard', 'slim_relay_exec'] : [];
+    assert.deepEqual(new Set(role.toolFilter?.deny), new Set([...taskTools, ...(shipped[roleId].deny ?? [])]), roleId + ': ordinary role tool restrictions');
   }
   assert.equal(roles.resolveRole({ definition: { roleId: 'oracle', persona: 'body' } }).toolFilter.allow, undefined);
 
@@ -412,9 +414,10 @@ test('the client bundle keeps the backend role roster in sync', async () => {
   assert.deepEqual(upstream, [...config.UPSTREAM_ROLE_IDS], 'upstream roster');
   assert.deepEqual(seats, [...config.COUNCILLOR_ROLE_IDS], 'council seat roster');
   assert.equal(council, config.COUNCIL_ROLE_ID, 'synthesizer role id');
-  assert.deepEqual([...upstream, 'relay', 'skill-executor', ...seats, council], [...config.ROLE_IDS], 'composed roster');
-  assert.match(source, /const ROLE_IDS = \[\.\.\.UPSTREAM_ROLE_IDS, 'relay', 'skill-executor', \.\.\.COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID\];/,
+  assert.deepEqual([...upstream, ...seats, council], [...config.ROLE_IDS], 'composed roster');
+  assert.match(source, /const ROLE_IDS = \[\.\.\.UPSTREAM_ROLE_IDS, \.\.\.COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID\];/,
     'ROLE_IDS must be composed, not duplicated as a literal');
+  assert.doesNotMatch(source, /skill-executor|['\"]relay['\"]/, 'dedicated Skill and relay roles are absent from the client roster');
 });
 
 test('the client profile RPC map mirrors the host endpoint table', () => {

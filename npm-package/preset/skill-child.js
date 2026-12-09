@@ -6,11 +6,20 @@ import { SKILL_TOOLS } from './skill-child-policy.js';
 
 const mutating = name => ['bash','write','edit'].includes(name);
 const modes = ['read-only','workspace-write','danger-full-access'];
-const failure = reason => { throw new Error('Skill executor: ' + reason); };
+const failure = reason => { throw new Error('Bounded skill task: ' + reason); };
 function matches(value, expected) {
   return value?.name === expected.name && value.provider === expected.provider &&
     isDeepStrictEqual(value.resourceBase, expected.resourceBase) && typeof expected.content === 'string' &&
     value.content === expected.content;
+}
+
+// The rc.5 native result projects only name, provider, resourceBase and content.
+// Resolve the catalog separately to check model eligibility and path/source.
+async function verifyCatalog(agent, binding) {
+  const def = await agent.ctx.get('skills').get(binding.contract.skill, {scope:agent,cwd:binding.cwd,signal:binding.signal});
+  if (def?.invocation?.modelInvocable !== true || !matches(def,binding.skillDefinition) ||
+      def.source !== binding.skillDefinition.source || def.path !== binding.skillDefinition.path)
+    failure('child skill definition differs from approved catalog');
 }
 
 function policy(agent) { return agent.ctx.get('sandboxPolicy').resolve({session:agent.session}); }
@@ -35,10 +44,7 @@ export async function configureSkillChild(agent, scope, binding, native, setMode
   if (names.length !== new Set(names).size || names.slice(1).some(n=>!SKILL_TOOLS.includes(n))) failure('unsupported tool grant');
   const cwd = await agent.ctx.get('workingDirectory').ensure(agent, binding.signal);
   if (!cwd || cwd !== binding.cwd) failure('child workspace differs from task workspace');
-  const definition = await agent.ctx.get('skills').get(binding.contract.skill, {scope:agent,cwd,signal:binding.signal});
-  if (definition?.invocation?.modelInvocable !== true || !matches(definition, binding.skillDefinition) ||
-      definition.source !== binding.skillDefinition.source || definition.path !== binding.skillDefinition.path)
-    failure('child skill definition differs from approved catalog');
+  await verifyCatalog(agent,binding);
   const tools = agent.ctx.get('tools'), defs = new Map();
   for (const name of names) {
     const def = tools.get(name, scope);
@@ -83,10 +89,11 @@ function attachBoundary(agent, defs, reference, native) {
       if (!args || typeof args !== 'object' || Array.isArray(args) ||
           Object.keys(args).some(key=>!Object.hasOwn(d.parameters.properties,key) ||
            ['sandbox_permissions','justification','run_in_background','workdir'].includes(key))) return 'Unsupported skill tool arguments';
-      if (exec.name === 'skill' ? (loaded || Object.keys(args).length !== 1 || args.name !== b.contract.skill) : !loaded)
+      if (exec.name === 'skill' ? (loaded || active.loading || Object.keys(args).length !== 1 || args.name !== b.contract.skill) : !loaded)
         return 'Load only the assigned skill before other operations';
       if (exec.name === 'bash' && args.timeoutMs !== undefined && (!Number.isSafeInteger(args.timeoutMs) || args.timeoutMs < 1 || args.timeoutMs > 600000))
         return 'Invalid bash timeout';
+      if (exec.name === 'skill') active.loading = true;
       active.accepted.add(exec.callId);
     } catch { return 'Expired or altered skill grant'; }
   });
@@ -107,6 +114,7 @@ function attachBoundary(agent, defs, reference, native) {
           let ok = result.isError === false && active.accepted.has(callId);
           if (name === 'skill' && ok) {
             if (!matches(result.value,b.skillDefinition)) failure('loaded skill does not match approved content');
+            await verifyCatalog(agent,b);
             loaded = true;
           }
           if (name === 'bash' && ok) ok = result.value?.kind === 'foreground' && result.value.exitCode === 0 &&
@@ -119,9 +127,9 @@ function attachBoundary(agent, defs, reference, native) {
   });
 }
 
-export async function installSkillChild(agent,ctx,scopeOf) {
-  const [{claimSkillChild},{NativeToolExecutor},{setSandboxMode}] = await Promise.all([
-    import('./skill-exec.js'), hostImport(ctx,'@deepseek-ai/dsh-tool-executor-native'), hostImport(ctx,'@deepseek-ai/dsh-sandbox-policy'),
+export async function installSkillChild(agent,ctx,scopeOf,binding) {
+  const [{NativeToolExecutor},{setSandboxMode}] = await Promise.all([
+    hostImport(ctx,'@deepseek-ai/dsh-tool-executor-native'), hostImport(ctx,'@deepseek-ai/dsh-sandbox-policy'),
   ]);
-  await configureSkillChild(agent,scopeOf(agent.ctx),claimSkillChild(agent),new NativeToolExecutor(agent.ctx),setSandboxMode);
+  await configureSkillChild(agent,scopeOf(agent.ctx),binding,new NativeToolExecutor(agent.ctx),setSandboxMode);
 }

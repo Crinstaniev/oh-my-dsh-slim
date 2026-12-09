@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { relayContract, runRelayDelegation, installRelayChild, markRelayConfined } from '../npm-package/preset/relay-exec.js';
+import { relayContract, relayTaskParameters, executeRoleRelay, isRelayChild, runRelayDelegation, installRelayChild, markRelayConfined } from '../npm-package/preset/relay-exec.js';
 
 const card = {action:'exec',machine:'fixture-runner',command:'pwd',purpose:'Check the fixture working directory'};
 const id = x=>x;
 function fixture(worker, result = {isError:false,content:[{type:'text',text:'native projection'}],value:'never leak'}) {
-  const state = {calls:[],admitted:true};
+  const state = {calls:[],admitted:{}};
   const parent = {id:'parent',ctx:{},session:{id:'parent',header:{}}};
   const exec = {agent:parent,signal:new AbortController().signal,toolSet:{},deferContext(){},concludeTurn(){}};
   const deps = {scopeOf:id,defineTool:id,pin:()=>({provider:'x',model:'fixture'}),runtime:{
@@ -13,9 +13,11 @@ function fixture(worker, result = {isError:false,content:[{type:'text',text:'nat
     async execute(batch) {state.calls.push(batch);return {results:[{callId:batch.calls[0].id,result}],additionalContexts:[],concluded:false};},
   },subagents:{resolveMaxDepth:()=>1,async startActivation(spec) {
     let definition;
-    const agent={id:spec.childId,ctx:{tools:{get:()=>definition,register:d=>{definition=d;}}},session:{id:spec.childId,
+    const agent={id:spec.childId,options:{...spec.agentOptions},ctx:{tools:{get:()=>definition,register:d=>{definition=d;}}},session:{id:spec.childId,
       header:{parentSession:parent.id},ownEvents:()=>[{type:'subagent/descriptor',data:{label:spec.label}}]}};
     assert.equal(spec.delivery,'caller');assert.equal(spec.provider,'spawn');assert.equal(spec.parent,parent);
+    assert.ok(isRelayChild(agent));assert.equal(spec.label,'fixer · slim-relay:'+agent.id);
+    assert.throws(()=>installRelayChild({...agent,options:{...spec.agentOptions,model:'fallback'}},null,id),/preserve pinned/);
     const tool=installRelayChild(agent,null,id);
     const call=(args={},owner=agent,signal=exec.signal)=>tool.execute(args,{agent:owner,signal});
     Object.assign(state,{agent,call});
@@ -24,7 +26,18 @@ function fixture(worker, result = {isError:false,content:[{type:'text',text:'nat
   return {state,exec,run:(input=card)=>runRelayDelegation(input,exec,deps)};
 }
 
-test('parent contract accepts only four exact exec fields and copies them',()=>{
+test('only fixer owns a structured relay task; legacy and spoofed markers fail closed',async()=>{
+  await assert.rejects(executeRoleRelay(null,{roleId:'explorer'},card,{}),/Only fixer/);
+  assert.deepEqual(relayTaskParameters.required,['action','machine','purpose']);
+  assert.equal(relayTaskParameters.additionalProperties,false);
+  for(const label of ['relay · slim-exec:stale','fixer · slim-relay:stale','fixer · slim-relay:forged']) {
+    const agent={id:'stale',session:{events:[{type:'subagent/descriptor',data:{label}}]}};
+    assert.ok(isRelayChild(agent));assert.throws(()=>installRelayChild(agent,null,id),/No matching/);
+  }
+  assert.equal(isRelayChild({id:'other',session:{events:[]}}),false);
+});
+
+test('parent contract admits only action-specific exact fields and copies them',()=>{
   const input={...card};const sealed=relayContract(input);input.command='different';assert.deepEqual(sealed,card);assert.ok(Object.isFrozen(sealed));
   for(const args of [null,[],{...card,action:'put'},{...card,action:'save'},{...card,sn:'serial'},{...card,timeoutMs:50},
     {...card,purpose:''},{...card,command:'line1\nline2'},{...card,machine:'root@host'},{...card,machine:'constructor'},Object.create(card)])
@@ -63,6 +76,8 @@ test('missing/revoked parent tool, spoofed worker prose and aborted request cann
   for (const [behavior,message] of [
     [async()=>{},/No settled/],
     [async({agent,call,state})=>{markRelayConfined(agent);state.admitted=false;await call();},/admission or pin changed/],
+    [async({agent,call,state})=>{markRelayConfined(agent);state.admitted={};await call();},/admission or pin changed/],
+    [async({agent,call})=>{markRelayConfined(agent);agent.options.model='changed';await call();},/preserve pinned/],
     [async({agent,call})=>{markRelayConfined(agent);await call({},agent,AbortSignal.abort());},/abort/i],
   ]) {const f=fixture(behavior);await assert.rejects(f.run(),message);assert.equal(f.state.calls.length,0);}
   const f=fixture(()=>assert.fail());f.state.admitted=false;await assert.rejects(f.run(),/not admitted/);

@@ -22,25 +22,23 @@ test('ordinary preset mounts advice without routed plans; no forced dispatch on 
   const f=fixture(); assert.match(f.policy(),/Handle simple tasks directly/); assert.match(f.policy(),/Before starting remote/);
   f.call('read'); f.call('glob'); assert.equal(f.hint(),'');
   f.call('grep'); const h=f.hint(); assert.match(h,/Several tool calls/); assert.match(h,/Continue directly/);
-  assert.match(h,/subagent_explorer/); assert.match(h,/do not take over/); assert.doesNotMatch(h,/SECRET|subagent_relay|subagent_fixer/);
+  assert.match(h,/subagent_explorer/); assert.match(h,/do not take over/); assert.doesNotMatch(h,/SECRET|subagent_relay/);
   assert.equal(f.hint(),h); // idempotent assembly/retry within step
   f.event('step/end'); f.call('read'); assert.equal(f.hint(),'');
   f.event('turn/end'); assert.equal(f.hint(),''); f.call('read'); f.call('read'); assert.equal(f.hint(),''); f.call('read'); assert.equal(f.hint(),h);
 });
 
 test('PTC transport not double-counted; repeated relay calls suggest only admitted lanes',()=>{
-  const f=fixture(['subagent_relay','relay_onboard','subagent_oracle']);
+  const f=fixture(['subagent_fixer','subagent_oracle','relay_onboard']);
   f.call('run_code'); f.call('relay_onboard',true); f.call('run_code'); assert.equal(f.hint(),'');
-  f.call('relay_onboard',true); assert.match(f.hint(),/Repeated relay calls.*subagent_relay.*Independent local work.*subagent_oracle/);
-  const missingNative=fixture(['subagent_relay','subagent_fixer']);
-  assert.doesNotMatch(missingNative.policy(),/subagent_relay/);
-  missingNative.call('relay_onboard'); missingNative.call('relay_onboard');
-  assert.match(missingNative.hint(),/report it unavailable.*subagent_fixer/);
+  f.call('relay_onboard',true); assert.match(f.hint(),/Repeated relay calls.*relayTask to subagent_fixer.*Independent local work/);
+  const noNative=fixture(['subagent_fixer']); assert.doesNotMatch(noNative.policy(),/relayTask to subagent_fixer/);
+  const noFixer=fixture(['relay_onboard','subagent_oracle']); assert.match(noFixer.policy(),/report the gap; do not take over/);
   const empty=fixture([]); for(let i=0;i<4;i++)empty.call('read'); assert.equal(empty.hint(),'');
 });
 
 test('no nudge after native or nested delegation, including a dispatch late in the same batch',()=>{
-  for (const inner of [true,false]) for(const role of ['subagent_fixer','subagent_relay','slim_run_plan']) {
+  for (const inner of [true,false]) for(const role of ['subagent_fixer','slim_run_plan']) {
     const f=fixture(); for(let i=0;i<4;i++)f.call('read'); f.call(role,inner); assert.equal(f.hint(),'');
   }
 });
@@ -54,8 +52,8 @@ test('child, diagnostic and unenrolled sessions never contribute state',()=>{
 });
 
 test('skill workflow policy names only a callable skill lane',()=>{
-  assert.match(fixture(['skill','subagent_skill_executor']).policy(), /worker load the instructions/);
-  assert.doesNotMatch(fixture(['subagent_skill_executor']).policy(), /subagent_skill_executor/);
+  assert.match(fixture(['skill','subagent_fixer']).policy(), /structured skillTask/);
+  assert.doesNotMatch(fixture(['skill']).policy(), /structured skillTask/);
 });
 
 test('long calls and live owned jobs trigger; settled or unrelated jobs do not',()=>{

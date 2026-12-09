@@ -11,6 +11,9 @@
 /** Specialist roles shipped since the 0.1.x line. */
 export const UPSTREAM_ROLE_IDS = Object.freeze(['oracle', 'designer', 'fixer', 'explorer', 'librarian', 'observer']);
 
+/** Roles that accept a bounded task as an alternative to ordinary delegation. */
+export const TASK_ROLE_IDS = Object.freeze(UPSTREAM_ROLE_IDS.filter(id => id !== 'observer'));
+
 /** Council seats. Fixed roster in 0.8.0; dynamic seats are a later plan. */
 export const COUNCILLOR_ROLE_IDS = Object.freeze(['councillor-alpha', 'councillor-beta', 'councillor-gamma']);
 
@@ -21,7 +24,7 @@ export const COUNCIL_ROLE_ID = 'council';
 export const COUNCIL_ROLE_IDS = Object.freeze([...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
 
 /** Every role, in presentation and registration order. */
-export const ROLE_IDS = Object.freeze([...UPSTREAM_ROLE_IDS, 'relay', 'skill-executor', ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
+export const ROLE_IDS = Object.freeze([...UPSTREAM_ROLE_IDS, ...COUNCILLOR_ROLE_IDS, COUNCIL_ROLE_ID]);
 
 /** Minimum enabled seats for a council: one seat is an ordinary delegation. */
 export const MIN_COUNCIL_SEATS = 2;

@@ -41,8 +41,8 @@ test('only an exact native load in a settled batch unlocks the authorized task t
   const f=fixture();await f.setup();
   assert.deepEqual(f.state.executor.describe([...f.defs.values()]),['skill']);
   for(const args of [{name:'other'},{name:'example-task',extra:true}]) assert.equal((await f.one('skill',args)).isError,true);
-  const b=await f.batch(f.call('skill',{name:'example-task'}),f.call('read',{file_path:'my-file'}));
-  assert.deepEqual(b.results.map(r=>r.result.isError),[false,true]);
+  const b=await f.batch(f.call('skill',{name:'example-task'}),f.call('skill',{name:'example-task'}),f.call('read',{file_path:'my-file'}));
+  assert.deepEqual(b.results.map(r=>r.result.isError),[false,true,true]);
   assert.deepEqual(f.bodies,['skill']); assert.deepEqual(f.state.executor.describe([...f.defs.values()]),['read']);
   assert.equal((await f.one('read',{file_path:'my-file'})).isError,false);
   for (const name of ['run_code','bash','subagent','mcp_install','skill']) assert.equal((await f.one(name,{})).isError,true);
@@ -51,8 +51,10 @@ test('only an exact native load in a settled batch unlocks the authorized task t
 test('child origin, exact bytes, model eligibility and parent admission must match',async()=>{
   for (const mutate of [f=>f.definition.content='changed',f=>f.definition.source='project-agents',f=>f.definition.invocation.modelInvocable=false,
     f=>f.pdefs.delete('skill'), f=>f.pdefs.set('read',{name:'read'})]) {const f=fixture();mutate(f);await assert.rejects(f.setup());assert.equal(f.state.executor,undefined);}
-  const f=fixture();await f.setup();f.state.badBody={...f.definition,content:'changed at load'};await assert.rejects(f.load(),/loaded skill/);
-  assert.equal((await f.one('read',{file_path:'file'})).isError,true);
+  for (const changed of [{content:'changed at load'},{source:'project-agents'},{path:'/different/origin'}]) {
+    const f=fixture();await f.setup();Object.assign(f.definition,changed);await assert.rejects(f.load(),/loaded skill|approved catalog/);
+    assert.equal((await f.one('read',{file_path:'file'})).isError,true);
+  }
 });
 test('late parent revocation, child shadow, unlisted args and expired authorities fail closed',async()=>{
   const f=fixture();await f.setup();await f.load();

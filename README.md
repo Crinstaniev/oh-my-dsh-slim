@@ -1,10 +1,10 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.6 · Cost-aware fork · based on Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.7 · Cost-aware fork · based on Slim 0.8.10**
 
-**Skill delegation:** Assign an installed skill, outcome and tool set to a pinned worker; the worker loads it natively and runs the workflow. No per-skill adapters. See the [operator guide](docs/skill-delegation.md).
+**Skill delegation:** Explorer, Fixer, Librarian, Oracle and Designer accept a structured `skillTask`. The chosen role uses its existing model pin, loads the named Skill natively and works within its tool ceiling. See the [operator guide](docs/skill-delegation.md).
 
-**Ordinary delegation:** An opt-in, task-card-bound Relay worker and contextual parent dispatch checkpoints do not require Teams. See [setup and boundaries](docs/delegation.md).
+**Relay delegation:** Pass a bounded `relayTask` to Fixer for one native-gated operation on a saved machine. No extra role, model binding or Teams setup. See [setup and boundaries](docs/delegation.md).
 
 **Role models:** Open the Slim settings card, select a delegation configuration and choose a provider, model and supported reasoning effort for each role. Save the edited roles together. The provider/model lists come from the live host catalog; discovery is not an authorization grant. These bindings apply to regular role delegation, not the main session or category-based plan routing.
 
@@ -127,7 +127,7 @@ retained. See [LICENSE](./LICENSE). 中文版见 [README.zh.md](./README.zh.md).
   unless you fill the advanced "Max tokens" field (a larger value is clamped to the model's
   declared default). A pinned route never inherits the session's cap. Temperature, tools, prompts
   and MCP stay per role: they describe the specialist, not the route.
-- Roles inherit global tools. Read-only roles deny `edit`/`write`; all roles deny control tools
+- In ordinary delegation, roles inherit global tools. Read-only roles deny `edit`/`write`; all roles deny control tools
   (`skill`, `job_kill`, `job_list`, `job_output`, `todo_write`, `ask_user_question`).
   Further delegation is disabled (`maxDepth: 1`).
 - **observer is reserved and force-disabled**: delegation prompts are text-only, and the host

@@ -4,6 +4,8 @@
 import { hostImport } from './bridge.js';
 import { loadConfig, bindProfileContext } from './config.js';
 import { detectHostDshVersion, compareSemver } from '../lib/host-version.js';
+import { isSkillChild } from './skill-exec.js';
+import { isRelayChild } from './relay-exec.js';
 import { routedBinding } from './routed-binding.js';
 import { ROLE_TABLE, roleIdForAgent } from './roles.js';
 
@@ -35,7 +37,7 @@ export function waitsBeforeStep(ctx) {
  */
 export function roleSupportsMcp(roleId) {
   const row = ROLE_TABLE[roleId];
-  return row?.synthesisOnly !== true && !Array.isArray(row?.fixedAllow);
+  return !!row && row.synthesisOnly !== true && !Array.isArray(row?.fixedAllow);
 }
 
 export function serverConfig(serverName, server) {
@@ -103,7 +105,7 @@ export async function apply(ctx, config = {}) {
     }
     if (!belongs(agent) || !isContinuableAgent(agent)) return void 0;
     const loaded = loadConfig(ctx);
-    if (routedBinding(agent)) return; // MCP assembly bypasses tools.restrict.
+    if (isSkillChild(agent) || isRelayChild(agent) || routedBinding(agent)) return; // MCP assembly bypasses tools.restrict.
     const roleId = roleIdForAgent(agent);
     const role = loaded.roles[roleId];
     if (!role || role.enabled === false) return void 0;

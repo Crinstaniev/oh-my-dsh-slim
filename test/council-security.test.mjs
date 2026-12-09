@@ -11,8 +11,8 @@ import test from 'node:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { composeChild, confineRelayExecutor, roleFilter } from '../npm-package/preset/role-composition.js';
-import { resetConfigForTests, validateConfigDocument } from '../npm-package/preset/config.js';
+import { composeChild, confineRelayExecutor } from '../npm-package/preset/role-composition.js';
+import { resetConfigForTests } from '../npm-package/preset/config.js';
 import { createRolePlugin } from '../npm-package/preset/roles.js';
 import { roleSupportsMcp } from '../npm-package/preset/role-mcp.js';
 
@@ -114,21 +114,17 @@ test('unknown or non-subagent agents are skipped', async t => {
   assert.equal(await composeChild(parent.agent, parent.ctx, scopeOf), 'skipped');
 });
 
-test('relay requires opt-in, a full pin and permission for its exact wrapper', async t => {
-  const configFile = fixture(t);
-  const { agent, ctx } = harness('relay · task');
-  for (const setting of [{}, { enabled: true, model: 'm' }]) {
-    writeFileSync(configFile, JSON.stringify({ roles: { relay: setting } }));
-    await assert.rejects(composeChild(agent, ctx, scopeOf), /enabled role and explicit provider\/model pin/);
+test('a cold-resumed relay descriptor cannot create a new capability grant', async t => {
+  fixture(t, { roles: { fixer: { enabled: true, provider: 'p', model: 'm' } } });
+  const childId = 'aa32c542-a778-4cf8-9ba7-6bfa82bfaf39';
+  for (const prefix of ['relay · slim-exec:']) {
+    const { agent, ctx } = harness(prefix + childId);
+    agent.id = agent.session.id = childId;
+    agent.session.header.parentSession = 'parent';
+    // A saved label, known child ID, parent link, and enabled role do not
+    // recreate a live parent step. Do not degrade to an ordinary fixer.
+    await assert.rejects(composeChild(agent, ctx, scopeOf), /(?:live|expired|legacy).*relay|relay.*(?:live|expired|legacy)/i);
   }
-  assert.deepEqual(roleFilter('relay', { tools: ['bash', 'edit', 'write', 'subagent_fixer', 'relay_onboard', 'slim_relay_exec'] }), { allow: ['slim_relay_exec'] });
-  assert.deepEqual(roleFilter('relay', {}, { allow: ['bash'] }), { allow: [] });
-  for (const setting of [{ tools: ['bash', 'write'] }, { deny: ['slim_relay_exec'] }]) {
-    writeFileSync(configFile, JSON.stringify({ roles: { relay: { enabled: true, model: 'm', provider: 'p', ...setting } } }));
-    await assert.rejects(composeChild(agent, ctx, scopeOf), /denied by role policy/);
-  }
-  assert.throws(() => validateConfigDocument({ roles: { relay: { mcps: ['context7'] } } }), /relay.mcps is not supported/);
-  assert.equal(roleSupportsMcp('relay'), false);
 });
 
 test('relay executor and monotonic guard exclude late own-scope tools and shadow replacements', () => {

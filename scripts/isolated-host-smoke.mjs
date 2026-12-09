@@ -170,12 +170,12 @@ async function smoke(anchor, profile, routed, restore=false, ordinary=false) {
     fs.realpathSync(path.join(home, 'profiles', 'smoke')) === fs.realpathSync(profile), 'scratch profile required');
   if (['delegation','relay-only'].includes(process.argv[4])) {
     process.env.OH_MY_DSH_SLIM_CONFIG = path.join(profile, 'delegation.json');
-    fs.writeFileSync(process.env.OH_MY_DSH_SLIM_CONFIG, JSON.stringify({roles:{relay:{enabled:true,...flash}}}));
+    fs.writeFileSync(process.env.OH_MY_DSH_SLIM_CONFIG, JSON.stringify({roles:{fixer:{enabled:true,...flash}}}));
   }
   if (process.argv[4] === 'skill-only') {
     assert.equal(requireHost('@deepseek-ai/dsh/package.json').version, '0.2.2-rc.5');
     process.env.OH_MY_DSH_SLIM_CONFIG = path.join(profile, 'skill-role.json');
-    fs.writeFileSync(process.env.OH_MY_DSH_SLIM_CONFIG, JSON.stringify({roles:{'skill-executor':{enabled:true,...flash}}}));
+    fs.writeFileSync(process.env.OH_MY_DSH_SLIM_CONFIG, JSON.stringify({roles:{fixer:{enabled:true,...flash}}}));
   }
   if (ordinary) {
     process.env.OH_MY_DSH_SLIM_CONFIG = path.join(profile, 'ordinary.json');
@@ -213,7 +213,8 @@ async function smoke(anchor, profile, routed, restore=false, ordinary=false) {
       assert.equal(registry.composedPreset(scope.ctx), id);
       const names = [...scope.ctx.get('tools').view(scopeOf(scope.ctx)).restrictableNames];
       assert.equal(names.includes('slim_run_plan'), routed, 'routed tool must be opt-in');
-      assert.ok(names.includes('subagent_oracle'), 'mounted tool set lacks subagent_oracle');
+      for (const role of ['oracle','designer','fixer','librarian','explorer']) assert.ok(names.includes('subagent_'+role), 'missing role: '+role);
+      for (const retired of ['subagent_skill_executor','subagent_relay','subagent_observer']) assert.ok(!names.includes(retired), 'unexpected role tool: '+retired);
       console.log('ISOLATED_HOST_SMOKE_PASS ' + JSON.stringify({ host: requireHost('@deepseek-ai/dsh/package.json').version,
         installed: createRequire(profileAnchor)(id + '/package.json').version, mounted: id, roleTool: 'subagent_oracle', routing: routed, toolCount: names.length }));
     } finally { await scope.dispose(); }

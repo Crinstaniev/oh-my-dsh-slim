@@ -21,7 +21,6 @@
         "deny": [
           "edit",
           "write",
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
@@ -33,7 +32,6 @@
       "designer": {
         "enabled": true,
         "deny": [
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
@@ -45,7 +43,6 @@
       "fixer": {
         "enabled": true,
         "deny": [
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
@@ -59,7 +56,6 @@
         "deny": [
           "edit",
           "write",
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
@@ -73,7 +69,6 @@
         "deny": [
           "edit",
           "write",
-          "skill",
           "job_kill",
           "job_list",
           "job_output",
@@ -97,14 +92,6 @@
           "todo_write",
           "ask_user_question"
         ],
-        "mcps": []
-      },
-      "relay": {
-        "enabled": false,
-        "mcps": []
-      },
-      "skill-executor": {
-        "enabled": false,
         "mcps": []
       },
       "councillor-alpha": {

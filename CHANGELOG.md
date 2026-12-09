@@ -4,6 +4,15 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.7] - 2026-12-09
+
+### Changed
+- 五个常规角色接受 `skillTask`，复用该角色已授权的模型绑定。Explorer、Librarian、Oracle 只读；Fixer、Designer 可按任务另申请受限的写入或 Bash。普通委派保留原入口。
+- 通过 Fixer 的 `relayTask` 委派一次已登记机器的 exec、put 或 get；原生父会话负责准入、审批与结果，不自动重试。
+
+### Removed
+- 移除独立 Skill 和 Relay 角色、角色设置行及模型绑定。旧配置不会自动授权其他角色；升级后请为所选现有角色确认模型、工具和必要授权。
+
 ## [0.9.0-cost.6] — generic delegated skills
 
 - A root can delegate a named, model-invocable DSH skill with a goal, acceptance criteria and explicit native tool set. The pinned child loads the instructions from the live catalog and can work through multiple steps without per-skill adapters.

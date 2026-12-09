@@ -1,10 +1,11 @@
 // Ordinary preset parent decision point; never steer the agent or start a turn.
 import { isSubagent, ROLE_TABLE } from './roles.js';
+import { TASK_ROLE_IDS } from './role-ids.js';
 
 export const name = 'omds-dispatch-hint';
 export const inject = ['systemPrompt', 'tools'];
 const delegation = new Set(['subagent', 'subagent_fork', 'slim_run_plan', ...Object.values(ROLE_TABLE).map(row => row.toolName)]);
-const local = ['subagent_explorer', 'subagent_fixer', 'subagent_oracle', 'subagent_librarian', 'subagent_designer', 'subagent_observer'];
+const local = TASK_ROLE_IDS.map(id => ROLE_TABLE[id].toolName);
 const fresh = () => ({ calls: 0, relay: 0, delegated: false, long: false, jobs: new Set(), starts: new Map(), step: 0, shown: null });
 
 function countCall(state, name) {
@@ -39,14 +40,14 @@ export function apply(ctx) {
   }, { global: true });
   const parent = c => c?.agent?.session && c.scope && c.toolSet && !isSubagent(c.agent);
   const visible = (c, tool) => Boolean(ctx.tools.get(tool, c.scope, c.toolSet));
-  const hasRelay = c => visible(c, 'subagent_relay') && visible(c, 'relay_onboard');
+  const hasRelay = c => visible(c, 'subagent_fixer') && visible(c, 'relay_onboard');
   const remotePolicy = relay => relay
-    ? 'Use subagent_relay only for a bounded, authorized remote operation.'
-    : 'If policy requires a relay specialist, report it unavailable; do not take over or substitute a local worker.';
+    ? 'For a delegated remote operation, pass one bounded relayTask to subagent_fixer; the native relay tool retains approval.'
+    : 'If policy requires a relay operation but the existing fixer task path or native relay tool is unavailable, report the gap; do not take over or substitute a local worker.';
   ctx.systemPrompt.section({ name: 'slim-dispatch-policy', order: 117.4, interpolate: false, text(c) {
     if (!parent(c)) return '';
     return 'Handle simple tasks directly. Before starting remote or long-running work, separate the remote operation from independent local investigation, implementation or review. ' + remotePolicy(hasRelay(c))
-      + (visible(c,'subagent_skill_executor') && visible(c,'skill') ? ' For an authorized, well-specified skill workflow, delegate the named skill, goal, acceptance and least necessary tools to subagent_skill_executor before running its steps yourself. Let that worker load the instructions and own the workflow; never submit the same job in parallel or assume a missing reply cancelled it.' : '');
+      + (visible(c,'skill') && local.some(name => visible(c,name)) ? ' For an authorized, well-specified Skill workflow, use the appropriate existing role with one structured skillTask containing the Skill, goal, acceptance and least necessary tools; let that worker load the instructions and own the workflow.' : '');
   } });
   ctx.systemPrompt.section({ name: 'slim-dispatch-hint', order: 117.5, interpolate: false, text(context) {
     const agent = context?.agent;

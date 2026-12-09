@@ -11,7 +11,25 @@ const busyAliases = new Set();
 const workerTool = 'slim_relay_exec';
 const nativeTool = 'relay_onboard';
 const output = {schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]};
-const labelFor = id => 'relay · slim-exec:' + id;
+const marker = 'fixer · slim-relay:';
+const legacyMarker = 'relay · slim-exec:';
+const labelFor = id => marker + id;
+function descriptorLabel(agent) {
+  const session = agent?.session;
+  const events = session?.ownEvents?.() ?? session?.snapshotEvents?.(session.inheritedEventCount ?? 0) ?? session?.events?.slice(session.inheritedEventCount ?? 0);
+  return events?.find(e=>e.type === 'subagent/descriptor')?.data?.label;
+}
+// Identification only: a stale or spoofed marker selects the confined branch,
+// which refuses to mount without an independent live parent-owned reservation.
+export function isRelayChild(agent) {
+  const label = descriptorLabel(agent);
+  return pending.has(agent?.id) || (typeof label === 'string' && (label.startsWith(marker) || label.startsWith(legacyMarker)));
+}
+export const relayTaskParameters = {
+  type:'object', additionalProperties:false, required:['action','machine','purpose'],
+  description:'One exact saved-machine relay task. Exec needs command, optionally timeoutMs. Put/get require absolute local and remote file paths. No retries or fallback.',
+  properties:{action:{type:'string',enum:['exec','put','get']},machine:{type:'string'},purpose:{type:'string'},command:{type:'string'},timeoutMs:{type:'number'},local:{type:'string'},remote:{type:'string'}},
+};
 const baseFields = ['action','machine','purpose'];
 const plainLine = s => typeof s === 'string' && s.trim() && !/[\u0000-\u001f\u007f\u2028\u2029]/u.test(s);
 // Never resolve a model-provided path against a cwd or expand ~. Native relay
@@ -49,17 +67,19 @@ export async function runRelayDelegation(args, exec, {runtime, scopeOf, defineTo
     throw new Error('Relay requires a live root model step');
   const scope = scopeOf(parent.ctx);
   const admitted = () => scope && runtime.executable(nativeTool,scope,exec.toolSet);
-  if (!admitted()) throw new Error('Native relay_onboard is missing or not admitted for this parent step');
+  const native = admitted();
+  if (!native) throw new Error('Native relay_onboard is missing or not admitted for this parent step');
   const options = pin();
   const childId = randomUUID();
   if (busyAliases.has(contract.machine)) throw new Error('Relay alias already has an active delegated task');
   let invoked = false, settled, failure, inFlight;
-  const binding = { parentId:parent.id, defineTool, async dispatch(workerSignal) {
+  const binding = { parentId:parent.id, options, defineTool, async dispatch(workerSignal) {
     if (invoked || !pending.has(childId)) throw new Error('Relay contract expired or already consumed');
     invoked = true;
     try {
       const signal = AbortSignal.any([exec.signal,workerSignal]); signal.throwIfAborted();
-      if (!admitted() || JSON.stringify(pin()) !== JSON.stringify(options)) throw new Error('Relay admission or pin changed');
+      if (admitted() !== native || JSON.stringify(pin()) !== JSON.stringify(options)) throw new Error('Relay admission or pin changed');
+      checkChildRoute(binding.owner,options);
       const id = randomUUID();
       const batch = await runtime.execute({agent:parent,signal,toolSet:exec.toolSet,
         calls:[{type:'tool-call',id,name:nativeTool,arguments:JSON.stringify(contract)}]});
@@ -107,11 +127,17 @@ export function markRelayConfined(agent) {
   reservation.confined = true;
 }
 
+function checkChildRoute(agent,options) {
+  const actual=agent?.session.requestHeader?.()?.config ?? agent?.options;
+  if (!actual || actual.model!==options.model || actual.provider!==options.provider) throw new Error('Host did not preserve pinned fixer relay model');
+}
+
 export function installRelayChild(agent, _ctx, scopeOf) {
   const reservation = pending.get(agent.id);
-  const label = agent.session?.ownEvents?.().find(e=>e.type==='subagent/descriptor')?.data?.label;
+  const label = descriptorLabel(agent);
   if (!reservation || reservation.claimed || label !== labelFor(agent.id) || agent.session.id !== agent.id ||
       agent.session.header?.parentSession !== reservation.parentId) throw new Error('No matching live relay task');
+  checkChildRoute(agent,reservation.options);
   reservation.claimed = true;
   reservation.owner = agent;
   const tools = agent.ctx.tools, scope = scopeOf(agent.ctx);
@@ -128,22 +154,23 @@ export function installRelayChild(agent, _ctx, scopeOf) {
   return tools.get(workerTool,scope);
 }
 
-export async function applyRelayParent(ctx,role) {
+/** Internal capability of the existing fixer. No independent role or parent tool. */
+export async function executeRoleRelay(ctx,role,contract,exec) {
+  if (role?.roleId !== 'fixer' || role.config?.definition?.roleId !== 'fixer') throw new Error('Only fixer can own a relay task');
   const [{defineTool},{scopeOf}] = await Promise.all(['dsh-tools','dsh-scope'].map(n=>hostImport(ctx,'@deepseek-ai/'+n)));
-  const string = {type:'string',required:true};
-  const enabled = () => resolveRole(role.config,ctx).enabled;
-  ctx.effect(()=>ctx.tools.register(defineTool({name:'subagent_relay',output,
-    description:'Await one pinned relay worker. Declare one saved machine and purpose: exec needs an exact command (optional timeoutMs); put/get need exact canonical absolute local and remote file paths. Native relay admission, path policy and approval apply. No inventory or fallback.',
-    parameters:{action:{...string,enum:['exec','put','get']},machine:string,purpose:string,command:{type:'string'},timeoutMs:{type:'number'},local:{type:'string'},remote:{type:'string'}},
-    async execute(args,exec) {
-      const pin = () => {
-        const current = resolveRole(role.config,ctx), options = current.stock.agentOptions;
-        if (!current.enabled || !current.toolFilter?.allow?.includes(workerTool) || current.toolFilter.deny?.includes(workerTool) ||
-            !options?.provider || !options.model) throw new Error('Relay requires an enabled wrapper and explicit provider/model pin');
-        authorizeRolePin(exec.agent, options);
-        if (ctx.subagents.getProvider('spawn')?.capabilities?.agentOptions !== true) throw new Error('Host cannot pin relay worker model');
-        return options;
-      };
-      return runRelayDelegation(args,exec,{runtime:ctx.tools,scopeOf,defineTool,subagents:ctx.subagents,pin});
-    }}),{when:({agent})=>!!agent?.session && !isSubagent(agent) && enabled()}),'bounded relay delegation');
+  const pin = () => {
+    const current = resolveRole(role.config,ctx), options = current.stock.agentOptions;
+    const profile = current.roleConfig;
+    if (!profile?.enabled || !current.enabled || !profile.provider || !profile.model || !options?.provider || !options.model) throw new Error('Relay tasks require an enabled fixer and an explicit provider/model pin');
+    // Check operator's declared access, not the ordinary fixer's runtime mask
+    // (which deliberately removes raw relay even when a task is authorized).
+    for (const [allow,deny] of [[profile.tools,profile.deny],[role.config.definition.allow,role.config.definition.deny]]) {
+      if ((Array.isArray(allow) && allow.length && !allow.includes(nativeTool)) ||
+          deny?.includes(nativeTool) || deny?.includes(workerTool)) throw new Error('Relay task denied by fixer tool policy');
+    }
+    authorizeRolePin(exec.agent,options);
+    if (ctx.subagents.getProvider('spawn')?.capabilities?.agentOptions !== true) throw new Error('Host cannot pin fixer worker model');
+    return options;
+  };
+  return runRelayDelegation(contract,exec,{runtime:ctx.tools,scopeOf,defineTool,subagents:ctx.subagents,pin});
 }
