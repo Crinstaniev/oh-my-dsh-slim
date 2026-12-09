@@ -200,7 +200,7 @@ async function smoke(anchor, profile, routed, restore=false, ordinary=false) {
     // A kept relay session must be persisted and resumable, so that mode opens
     // the session query backend the base patch leaves at openAt: never.
     ...(process.argv[4] === 'relay-only'
-      ? ['- id: session-query-sqlite', '  config:', '    path: ' + JSON.stringify(path.join(home, 'sessions.sqlite')), '    openAt: startup']
+      ? ['- id: session-query-sqlite', '  config:', '    path: ' + JSON.stringify(path.join(home, 'profiles', 'smoke', 'sessions.sqlite')), '    openAt: startup']
       : ['- id: session-query-sqlite', '  disabled: true']), '- insert:',
     '    - id: agent-preset-registry', '      name: "@deepseek-ai/dsh-agent-preset-registry"', '      config:', '        default: ' + id,
   ].join('\n'));
