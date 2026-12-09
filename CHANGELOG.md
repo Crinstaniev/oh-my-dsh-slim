@@ -4,6 +4,12 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.9] - 2026-12-09
+
+### Changed
+- Fixer 的 `relayTask` 由单条远端命令改为范围授权：主 Agent 给出可用机器、操作类型、目标和验收，固定模型的子代理在自己的会话里连续执行 `exec`/`put`/`get` 并一次性返回回执。
+- 子代理每步直接调用原生 `relay_onboard`，信任、授权和精确允许按对话根继承；模型直接调用原生工具仍被守卫拒绝。
+- 原有单条 `relayTask` 卡片继续可用，按一次调用的范围执行。
 ## [0.9.0-cost.8] - 2026-12-09
 
 ### Fixed

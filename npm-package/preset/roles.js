@@ -462,7 +462,7 @@ export function withRoleTasks(tool, roleId, handlers = {}) {
   const props = tool.parameters?.properties;
   return {...tool, ...(available ? {
     description:tool.description + ' Alternatively, pass ONLY skillTask (exact installed skill, goal, acceptance, least necessary tools). This form waits for a receipt; the pinned role loads the skill and owns the workflow, after parent approval or a matching standing grant. Do not duplicate or retry an uncertain action.' +
-      (allowed.relayTask ? ' Or pass ONLY relayTask to await one exact native-gated exec/put/get on a saved machine.' : ''),
+      (allowed.relayTask ? ' Or pass ONLY relayTask to authorize one autonomous saved-machine session: the pinned child runs as many exec/put/get calls as the scope needs and returns one receipt.' : ''),
     parameters:{...tool.parameters,required:(tool.parameters.required ?? []).filter(n=>n!=='prompt' && n!=='description'),
       properties:{...props,
         description:{...props.description,description:(props.description?.description ?? 'Task label.')+' Required for ordinary delegation; omit for a structured task.'},

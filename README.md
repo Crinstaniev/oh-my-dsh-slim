@@ -1,10 +1,10 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.8 · Cost-aware fork · based on Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.9 · Cost-aware fork · based on Slim 0.8.10**
 
 **Skill delegation:** Explorer, Fixer, Librarian, Oracle and Designer accept a structured `skillTask`. The chosen role uses its existing model pin, loads the named Skill natively and works within its tool ceiling. See the [operator guide](docs/skill-delegation.md).
 
-**Relay delegation:** Pass a bounded `relayTask` to Fixer for one native-gated operation on a saved machine. No extra role, model binding or Teams setup. See [setup and boundaries](docs/delegation.md).
+**Relay delegation:** Pass a `relayTask` scope to Fixer; the pinned child then runs as many saved-machine `exec`/`put`/`get` calls as the goal needs, inside that scope only. Trust and grants already given to the conversation carry over. See [setup and boundaries](docs/delegation.md).
 
 **Role models:** Open the Slim settings card, select a delegation configuration and choose a provider, model and supported reasoning effort for each role. Save the edited roles together. The provider/model lists come from the live host catalog; discovery is not an authorization grant. These bindings apply to regular role delegation, not the main session or category-based plan routing.
 

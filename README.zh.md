@@ -1,10 +1,10 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.8 · 异构路由开发版 · 基于 Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.9 · 异构路由开发版 · 基于 Slim 0.8.10**
 
 **Skill 委派：** Explorer、Fixer、Librarian、Oracle 和 Designer 都可接收 `skillTask`。主代理指定 Skill、目标、验收和工具；所选角色沿用自己的模型绑定，在子会话加载并执行。参见[现有角色执行 Skill](docs/skill-delegation.md)。
 
-**Relay 委派：** 通过 Fixer 的 `relayTask` 在已登记机器上执行一次受限操作，沿用父会话的原生审批。无需单设 Relay 角色、另配模型或开启 Teams。参见[配置和使用示例](docs/delegation.md)。
+**Relay 委派：** 给 Fixer 一个 `relayTask` 范围，固定模型的子代理在范围内自主连续执行 `exec`/`put`/`get`，主代理不逐步参与。已授的信任和授权按对话继承。无需单设 Relay 角色或开启 Teams。参见[配置和使用示例](docs/delegation.md)。
 
 **快速配置角色模型：** 在 DSH 设置中展开 oh-my-dsh-slim，选定「委派配置」，在「角色模型」中逐行选择 Provider → 模型，需要时调整推理档位；可编辑多个角色后统一保存。选择「继承会话模型」可取消固定绑定。列表来自当前宿主实际可列出的模型，支持刷新；目录可见不等于已授权子代理使用。这里不会更改主会话模型或任务类别路由。
 

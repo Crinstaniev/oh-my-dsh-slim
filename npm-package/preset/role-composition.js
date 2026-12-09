@@ -22,7 +22,7 @@
 // instead of leaving an unconstrained oracle/explorer running.
 
 import { claimSkillChild, isSkillChild } from './skill-exec.js';
-import { installRelayChild, isRelayChild, markRelayConfined } from './relay-exec.js';
+import { installRelayChild, isRelayChild, markRelayConfined, consumeInternalRelayCall, RELAY_NATIVE_TOOL } from './relay-exec.js';
 import { TASK_ROLE_IDS } from './role-ids.js';
 import { routedBinding, routedFilter } from './routed-binding.js';
 import { hostImport } from './bridge.js';
@@ -103,7 +103,10 @@ export async function composeChild(agent, ctx, scopeOf) {
     if (roleId !== 'fixer') throw new Error('Bound relay role mismatch');
     const { NativeToolExecutor } = await hostImport(ctx, '@deepseek-ai/dsh-tool-executor-native');
     const tools = agent.ctx.get('tools');
-    tools.restrict({ allow: [] }); // own-scope tools (including the wrapper) are exempt
+    // The child needs the native relay tool resolvable so its wrapper can dispatch
+    // through it. The model still cannot reach it: the guard below admits one
+    // native call only for a call id this module issued and consumed.
+    tools.restrict({ allow: [RELAY_NATIVE_TOOL] }); // own-scope tools (including the wrapper) are exempt
     confineRelayExecutor(agent, scopeOf(agent.ctx), tools, definition, new NativeToolExecutor(agent.ctx));
     markRelayConfined(agent);
     applied.add(agent);
@@ -136,8 +139,15 @@ export function confineRelayExecutor(agent, scope, tools, definition, native) {
   if (!scope || definition?.name !== 'slim_relay_exec' || tools.get(definition.name, scope) !== definition) {
     throw new Error('Missing scoped relay wrapper; refusing unconstrained child');
   }
-  tools.guard(exec => exec.agent === agent && exec.name === definition.name && tools.get(exec.name, scope, exec.toolSet) === definition
-    ? undefined : 'Relay child may call only its bound relay wrapper');
+  // The model may name only the wrapper. The wrapper itself dispatches one
+  // native relay call per operation, identified by a call id this module issued
+  // and consumed here: a model-authored native call cannot pass the guard.
+  tools.guard(exec => {
+    if (exec.agent !== agent) return 'Relay child may call only its bound relay wrapper';
+    if (exec.name === definition.name && tools.get(exec.name, scope, exec.toolSet) === definition) return undefined;
+    if (exec.name === RELAY_NATIVE_TOOL && consumeInternalRelayCall(exec.callId, agent.session?.id)) return undefined;
+    return 'Relay child may call only its bound relay wrapper';
+  });
   tools.setExecutor({
     describe: visible => native.describe(visible.filter(tool => tool === definition)),
     execute: input => native.execute(input),
