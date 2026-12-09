@@ -197,13 +197,21 @@ async function smoke(anchor, profile, routed, restore=false, ordinary=false) {
   fs.writeFileSync(config, '[]');
   if (!restore) fs.writeFileSync(profileContext.patchPath, [
     '- id: hmr', '  disabled: true', '- id: session-title-llm', '  disabled: true',
-    '- id: session-query-sqlite', '  disabled: true', '- insert:',
+    // A kept relay session must be persisted and resumable, so that mode opens
+    // the session query backend the base patch leaves at openAt: never.
+    ...(process.argv[4] === 'relay-only'
+      ? ['- id: session-query-sqlite', '  config:', '    path: ' + JSON.stringify(path.join(home, 'sessions.sqlite')), '    openAt: startup']
+      : ['- id: session-query-sqlite', '  disabled: true']), '- insert:',
     '    - id: agent-preset-registry', '      name: "@deepseek-ai/dsh-agent-preset-registry"', '      config:', '        default: ' + id,
   ].join('\n'));
   const patches = readProfilePatches('dsh', profileContext);
   const profileAnchor = pathToFileURL(path.join(profile, 'package.json')).href;
   const ctx = await boot('dsh', config, patches, c => c.provide('profileContext', profileContext), profileAnchor);
   try {
+    for (const name of ['sessionQuery','sessionPersistence']) {
+      let v; try { v = ctx.get(name); } catch (e) { v = 'ERR '+String(e.message).slice(0,60); }
+      console.log('DEBUG_SVC '+name+' => '+(v===undefined?'undefined':typeof v==='string'?v:'present'));
+    }
     const registry = ctx.get('agentPresets');
     const resolved = await registry.resolve(id);
     assert.equal(resolved.broken, undefined, resolved.broken);

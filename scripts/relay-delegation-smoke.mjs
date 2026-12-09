@@ -53,6 +53,16 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     const before=received.length;
     const outside=await receiptOf({relayTask:{...scope,machines:['other-box'],maxCalls:1}});
     assert.equal(outside.used,0);assert.equal(received.length,before);
-    console.log('ISOLATED_RELAY_PASS: one pinned Fixer child ran three scoped exec/put/get calls in its own session; native gate denial and out-of-scope machine preserved; no network');
+    // A kept session is created, queryable and revocable here. Waking an idle
+    // child for a later turn is a host capability this build does not provide,
+    // so the unit suite owns that path and this smoke asserts what the host can do.
+    steps.clear();
+    const kept=await receiptOf({relayTask:{...scope,maxCalls:4,keepSession:true}});
+    assert.deepEqual([kept.keepSession,kept.disposed,kept.used,kept.remaining],[true,false,3,1]);
+    const status=await receiptOf({relayStatus:{childId:kept.childId}});
+    assert.deepEqual([status.machines,status.actions,status.maxCalls,status.used,status.remaining],[['fixture'],['exec','put','get'],4,3,1]);
+    const revoked=await receiptOf({relayRevoke:{childId:kept.childId}});
+    assert.deepEqual([revoked.revoked,revoked.used],[true,3]);
+    console.log('ISOLATED_RELAY_PASS: one pinned Fixer child ran three scoped exec/put/get calls in its own session; a kept session stayed queryable and was revoked; native gate denial and out-of-scope machine preserved; no network');
   } finally {toolSet?.dispose();await handle?.dispose();for(const fn of dispose.reverse())fn();}
 }

@@ -4,6 +4,12 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.10] - 2026-12-09
+
+### Added
+- Fixer 的 `relayTask` 可选 `keepSession`，保留子会话供后续轮次使用；新增 `relayStatus`、`relayResume`、`relayRevoke` 三种父会话控制。范围与总预算不可放宽，撤销后立即失效。
+- 续聊前校验宿主确实恢复了子会话；宿主不支持时明确报错，不会报告虚假成功。
+
 ## [0.9.0-cost.9] - 2026-12-09
 
 ### Changed

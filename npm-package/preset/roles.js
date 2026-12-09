@@ -49,9 +49,9 @@ export const name = 'omds-role-subagent';
  */
 import { TASK_ROLE_IDS } from './role-ids.js';
 import { skillTaskParameters } from './skill-child-policy.js';
-import { roleTaskKind, normalizeRoleCall } from './role-task-mode.js';
+import { roleTaskKind, normalizeRoleCall, relaySessionKind } from './role-task-mode.js';
 import { executeRoleSkill } from './skill-exec.js';
-import { executeRoleRelay, relayTaskParameters } from './relay-exec.js';
+import { executeRoleRelay, relayTaskParameters, relayResumeParameters, relayStatusParameters, relayRevokeParameters, resumeRoleRelay, statusRoleRelay, revokeRoleRelay } from './relay-exec.js';
 
 export const inject = ['loader', 'tools', 'subagents', 'systemPrompt', 'sessionProjections'];
 
@@ -455,10 +455,12 @@ export function fitFilterToKnown(filter, known) {
 // unchanged (they cannot attest the bounded native execution contract).
 export function withRoleTasks(tool, roleId, handlers = {}) {
   const taskKind = roleTaskKind;
+  // Every mode that answers with a plain receipt string instead of the stock value.
+  const structured = args => taskKind(args) !== undefined || relaySessionKind(args) !== undefined;
   const available = TASK_ROLE_IDS.includes(roleId) && tool.parameters?.type === 'object' &&
     tool.parameters.properties?.prompt && tool.output?.schema && handlers.skillTask;
   const allowed = available ? {skillTask:skillTaskParameters(roleId),
-    ...(roleId === 'fixer' && handlers.relayTask ? {relayTask:relayTaskParameters} : {})} : {};
+    ...(roleId === 'fixer' && handlers.relayTask ? {relayTask:relayTaskParameters, ...(handlers.relayResume ? {relayResume:relayResumeParameters, relayStatus:relayStatusParameters, relayRevoke:relayRevokeParameters} : {})} : {})} : {};
   const props = tool.parameters?.properties;
   return {...tool, ...(available ? {
     description:tool.description + ' Alternatively, pass ONLY skillTask (exact installed skill, goal, acceptance, least necessary tools). This form waits for a receipt; the pinned role loads the skill and owns the workflow, after parent approval or a matching standing grant. Do not duplicate or retry an uncertain action.' +
@@ -469,14 +471,14 @@ export function withRoleTasks(tool, roleId, handlers = {}) {
         prompt:{...props.prompt,description:(props.prompt.description ?? 'Ordinary delegation prompt.')+' Required for ordinary delegation; omit for a structured task.'},
         ...allowed}},
     output:{...tool.output,schema:{oneOf:[tool.output.schema,{type:'string'}]},
-      render:(args,value)=>taskKind(args) ? [{type:'text',text:value}] : tool.output.render(args,value),
-      ...(tool.output.presentationMeta ? {presentationMeta:(args,value)=>taskKind(args) ? {} : tool.output.presentationMeta(args,value)} : {})},
-    isConcurrencySafe:args=>!taskKind(args) && (tool.isConcurrencySafe?.(args) ?? false),
+      render:(args,value)=>structured(args) ? [{type:'text',text:value}] : tool.output.render(args,value),
+      ...(tool.output.presentationMeta ? {presentationMeta:(args,value)=>structured(args) ? {} : tool.output.presentationMeta(args,value)} : {})},
+    isConcurrencySafe:args=>!structured(args) && (tool.isConcurrencySafe?.(args) ?? false),
   } : {}),
     execute(args,exec) {
       const originalArgs = args;
       if (available) args = normalizeRoleCall(args,props);
-      const kind=taskKind(args);
+      const kind=taskKind(args) ?? relaySessionKind(args);
       if (!kind) {
         if (available && Object.hasOwn(originalArgs ?? {},'skillTask') &&
             !['prompt','description'].every(k => typeof args?.[k] === 'string' && args[k].trim())) {
@@ -673,7 +675,12 @@ export function createRolePlugin(rawConfig) {
         return;
       }
       const taskHandlers = { skillTask:(task,exec)=>executeRoleSkill(ctx,role,task,exec),
-        relayTask:(task,exec)=>executeRoleRelay(ctx,role,task,exec) };
+        relayTask:(task,exec)=>executeRoleRelay(ctx,role,task,exec),
+        ...(role.roleId === 'fixer' ? {
+          relayResume:(task,exec)=>resumeRoleRelay(ctx,role,task,exec),
+          relayStatus:(task,exec)=>statusRoleRelay(ctx,role,task,exec),
+          relayRevoke:(task,exec)=>revokeRoleRelay(ctx,role,task,exec),
+        } : {}) };
       const stock = await loadStock(ctx);
       const seen = { patched: false };
       // Mount through Cordis so host registrations/listeners share the stock

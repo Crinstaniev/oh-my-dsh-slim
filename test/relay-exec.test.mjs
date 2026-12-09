@@ -62,7 +62,7 @@ test('only fixer owns a relay task; legacy and spoofed markers fail closed',asyn
 
 test('the parent authorizes a scope, not one command',()=>{
   const sealed=relayScopeContract(scope);
-  assert.deepEqual({...sealed},scope);assert.ok(Object.isFrozen(sealed)&&Object.isFrozen(sealed.machines)&&Object.isFrozen(sealed.actions));
+  assert.deepEqual({...sealed},{...scope,keepSession:false});assert.ok(Object.isFrozen(sealed)&&Object.isFrozen(sealed.machines)&&Object.isFrozen(sealed.actions));
   const {maxCalls, ...noBudget} = scope;
   assert.equal(relayScopeContract(noBudget).maxCalls,20);
   for(const args of [null,[],{...scope,actions:[]},{...scope,actions:['save']},{...scope,machines:[]},{...scope,machines:['root@host']},
@@ -70,7 +70,7 @@ test('the parent authorizes a scope, not one command',()=>{
     assert.throws(()=>relayScopeContract(args));
   // A legacy single card stays accepted as a one-call scope.
   const legacy=relayScopeContract(card);
-  assert.deepEqual({...legacy},{machines:['fixture-runner'],actions:['exec'],goal:card.purpose,acceptance:card.purpose,maxCalls:1});
+  assert.deepEqual({...legacy},{machines:['fixture-runner'],actions:['exec'],goal:card.purpose,acceptance:card.purpose,maxCalls:1,keepSession:false});
 });
 
 test('one operation keeps exact action-specific fields',()=>{
