@@ -4,18 +4,23 @@ import { randomUUID } from 'node:crypto';
 export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
   const parentRoute={provider:'smoke-local',model:'Gemini 4 Neon'}, worker={provider:'smoke-local',model:'DeepSeek-V4.1-Flash'};
   const steps=new Map(), toolsByChild=[], received=[], gates=[];
+  // A kept session stops one operation short in its first turn and spends that
+  // operation on the parent's follow-up; followUp marks that later turn.
+  let keptSession=false, followUp=false;
   // One child, three remote operations decided by the child itself.
   const plan=[
     {action:'exec',machine:'fixture',command:'fixture-status',purpose:'Read synthetic status'},
     {action:'put',machine:'fixture',local:'/local/fixture.txt',remote:'/remote/fixture.txt',purpose:'Upload the fixture'},
     {action:'get',machine:'fixture',local:'/local/out.txt',remote:'/remote/out.txt',purpose:'Fetch the fixture'},
+    {action:'exec',machine:'fixture',command:'fixture-final',purpose:'Confirm the follow-up turn'},
   ];
   class Worker extends LlmAdapter {
     async listModels(){return [parentRoute,worker].map(({provider,model:id})=>({provider,id,name:id}));}
     async *stream({sessionId, model, tools}) {
       assert.equal(model,worker.model); toolsByChild.push(tools.map(t=>t.name));
       const n=steps.get(sessionId) ?? 0; steps.set(sessionId,n+1);
-      if (n < plan.length) {
+      const limit = keptSession && !followUp ? plan.length - 1 : plan.length;
+      if (n < limit) {
         const id=randomUUID(), name='slim_relay_exec';
         yield {type:'block-start',index:0,blockType:'tool-call'};
         yield {type:'tool-call-delta',index:0,id,name,argumentsDelta:JSON.stringify(plan[n])};
@@ -39,7 +44,7 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     const receiptOf=async card=>JSON.parse(JSON.parse(JSON.stringify(await invoke(card))).content[0].text);
     const first=await receiptOf({relayTask:scope});
     assert.deepEqual([first.roleId,first.model,first.used,first.maxCalls,first.state,first.retry],['fixer',worker.model,3,3,'worker-completed',false],JSON.stringify(first.error));
-    assert.deepEqual(received.map(r=>r.args),plan);
+    assert.deepEqual(received.map(r=>r.args),plan.slice(0,3),'the first turn runs the first three operations');
     assert.ok(received.every(r=>r.owner!==agent.id),'the child runs its own native relay calls, not the parent step');
     assert.equal(new Set(received.map(r=>r.owner)).size,1,'one child session owns every call');
     assert.ok(toolsByChild.every(v=>v.includes('slim_relay_exec')),'the child sees its own relay wrapper');
@@ -56,13 +61,25 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     // A kept session is created, queryable and revocable here. Waking an idle
     // child for a later turn is a host capability this build does not provide,
     // so the unit suite owns that path and this smoke asserts what the host can do.
-    steps.clear();
-    const kept=await receiptOf({relayTask:{...scope,maxCalls:4,keepSession:true}});
-    assert.deepEqual([kept.keepSession,kept.disposed,kept.used,kept.remaining],[true,false,3,1]);
+    steps.clear(); keptSession=true;
+    const kept=await receiptOf({relayTask:{...scope,maxCalls:5,keepSession:true}});
+    assert.deepEqual([kept.keepSession,kept.disposed,kept.used,kept.remaining],[true,false,3,2]);
     const status=await receiptOf({relayStatus:{childId:kept.childId}});
-    assert.deepEqual([status.machines,status.actions,status.maxCalls,status.used,status.remaining],[['fixture'],['exec','put','get'],4,3,1]);
+    assert.deepEqual([status.machines,status.actions,status.maxCalls,status.used,status.remaining],[['fixture'],['exec','put','get'],5,3,2]);
+    // The follow-up must wake the kept child for one more operation inside the
+    // same scope and remaining budget.
+    const beforeResume=received.length;
+    followUp=true;
+    // The restored child resumes its own step counter from the turn it left.
+    steps.set(kept.childId, plan.length - 1);
+    const resumed=await receiptOf({relayResume:{childId:kept.childId,goal:'Run the last step',acceptance:'All settled'}});
+    assert.deepEqual([resumed.childId,resumed.sent],[kept.childId,1]);
+    assert.equal(received.length,beforeResume+1,'the follow-up ran one more native call');
+    assert.deepEqual(received.at(-1).args,{action:'exec',machine:'fixture',command:'fixture-final',purpose:'Confirm the follow-up turn'});
+    const afterResume=await receiptOf({relayStatus:{childId:kept.childId}});
+    assert.deepEqual([afterResume.used,afterResume.remaining],[4,1]);
     const revoked=await receiptOf({relayRevoke:{childId:kept.childId}});
-    assert.deepEqual([revoked.revoked,revoked.used],[true,3]);
-    console.log('ISOLATED_RELAY_PASS: one pinned Fixer child ran three scoped exec/put/get calls in its own session; a kept session stayed queryable and was revoked; native gate denial and out-of-scope machine preserved; no network');
+    assert.deepEqual([revoked.revoked,revoked.used],[true,4]);
+    console.log('ISOLATED_RELAY_PASS: one pinned Fixer child ran three scoped exec/put/get calls in its own session; a kept session was woken for a follow-up turn inside the same scope and then revoked; native gate denial and out-of-scope machine preserved; no network');
   } finally {toolSet?.dispose();await handle?.dispose();for(const fn of dispose.reverse())fn();}
 }

@@ -234,10 +234,14 @@ export async function resumeRelaySession(childId, followUp, exec, deps) {
   const message = 'Continue the same authorized relay scope. New goal: '+JSON.stringify(followUp.goal)+
     ' Acceptance: '+JSON.stringify(followUp.acceptance)+'. Scope unchanged: '+JSON.stringify(b.contract)+
     '. Remaining calls: '+(b.contract.maxCalls-b.calls.length)+'. Never leave the scope.';
-  // sendMessage steers a RUNNING child and returns at inbox acceptance. An idle
-  // kept session is resumed by the host only when it can restore a persisted
-  // child, so verify the child actually woke before reporting a follow-up sent.
-  const messageId = await deps.subagents.sendMessage(parent, childId, [{type:'text',text:message}], {signal:exec.signal});
+  // An idle kept session needs a QUEUED turn: sendMessage steers a running child
+  // only. The host service exposes that as prompt({delivery:'queue'}), which
+  // restores the persisted child and starts a new turn; a host without it falls
+  // back to sendMessage. Either way the child must actually wake, or nothing ran.
+  const content = [{type:'text',text:message}];
+  const messageId = typeof deps.subagents.prompt === 'function'
+    ? (await deps.subagents.prompt({childSessionId:childId, delivery:'queue', requestId:randomUUID(), content}, exec.signal)).messageId
+    : await deps.subagents.sendMessage(parent, childId, content, {signal:exec.signal});
   const woken = deps.subagents.agents?.get?.(childId) ?? deps.subagents.ctx?.agents?.get?.(childId);
   if (!woken?.whenIdle) throw new Error('Relay follow-up was accepted but this host did not resume the kept session; nothing ran');
   await woken.whenIdle();

@@ -48,4 +48,14 @@
 
 `goal` 和 `acceptance` 可以换；机器、操作类型和总调用预算**不能放宽**。只有发起授权的父会话能续聊或撤销。撤销不会回滚已经在远端完成的操作。
 
-续聊需要宿主能够恢复一个已结束的子会话（会话持久化与会话查询后端都要可用）。宿主不支持时，`relayResume` 会明确报错而不会报告虚假成功——此时请直接发新的 `relayTask`。不加 `keepSession` 的普通范围在本次调用结束后即销毁，与之前行为一致。
+`relayResume` 会唤醒已结束的子会话，让它在自己的会话里继续执行，并等这一轮结束后返回。续聊需要宿主的会话持久化与会话查询后端都可用——DSH 基础补丁默认把会话查询设为 `openAt: never`，需要在 profile 的 `cordis.patch.yml` 里打开它：
+
+~~~yaml
+- id: session-query-sqlite
+  name: "@deepseek-ai/dsh-session-query-sqlite"
+  config:
+    path: !!js dshHomePath('profiles/<profile>/sessions.sqlite')
+    openAt: startup
+~~~
+
+宿主无法恢复子会话时，`relayResume` 会明确报错而不会报告虚假成功——此时请直接发新的 `relayTask`。不加 `keepSession` 的普通范围在本次调用结束后即销毁，与之前行为一致。
