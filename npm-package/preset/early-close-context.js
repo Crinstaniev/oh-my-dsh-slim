@@ -36,6 +36,7 @@
 // live activity; listChildren alone exposes durable catalog identities only.
 
 import { hostImport } from './bridge.js';
+import { roleTaskKind } from './role-task-mode.js';
 import { childIdForName } from './child-catalog.js';
 
 /**
@@ -351,7 +352,7 @@ export function apply(ctx, config) {
     }
     // A structured role task returns a terminal receipt. Neither its real
     // child UUID nor an external job ID in its text is a background child.
-    if (exec?.name?.startsWith('subagent_') && exec.arguments && ['skillTask','relayTask'].some(key=>Object.hasOwn(exec.arguments,key))) return next();
+    if (exec?.name?.startsWith('subagent_') && roleTaskKind(exec.arguments)) return next();
     if (exec?.agent && isDelegationTool(exec.name)) {
       const parentId = exec.agent.session?.id;
       if (typeof parentId === 'string') trackedParents.add(parentId);

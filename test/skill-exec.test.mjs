@@ -109,6 +109,24 @@ test('stock role tools accept exactly one mode and keep the normal result intact
   }
 });
 
+test('fully padded stock and relay arguments select exactly their intended mode',()=>{
+  const skillTask={skill:'',goal:'',acceptance:'',allowedTools:[]};
+  const stock={parameters:{type:'object',required:['prompt','description'],properties:{prompt:{},description:{},name:{},cwd:{}}},
+    output:{schema:{type:'object'},render:(_args,v)=>v},execute:args=>args};
+  const handlers={skillTask:()=>assert.fail('unexpected skill'),relayTask:args=>args};
+  const ordinary={prompt:'inspect fixture',description:'inspect',name:'test',cwd:'/fixture'};
+  const designer=withRoleTasks(stock,'designer',handlers);
+  assert.throws(()=>designer.execute({prompt:'',description:'',skillTask}),/Empty skillTask/);
+  assert.deepEqual(designer.execute({...ordinary,skillTask}),ordinary);
+  assert.deepEqual(designer.output.render({...ordinary,skillTask},ordinary),ordinary);
+  const relay={action:'exec',command:'fixture-status',machine:'fixture',purpose:'inspect fixture',timeoutMs:30000};
+  const args={prompt:'',description:'',cwd:'',name:'',relayTask:{...relay,local:'',remote:''},skillTask};
+  const fixer=withRoleTasks(stock,'fixer',handlers);
+  assert.deepEqual(fixer.execute(args),relay);
+  for(const extra of [{prompt:'another instruction'},{cwd:'/elsewhere'},{model:''},{timeoutMs:30000},{skillTask:{...skillTask,goal:'real goal'}}])
+    assert.throws(()=>fixer.execute({...args,...extra}));
+});
+
 test('expired or fabricated skill labels cannot resume as ordinary role children',async()=>{
   for(const roleId of ['fixer','skill-executor']) {
     const agent={id:'x',session:{id:'x',header:{origin:'subagent',parentSession:'p'},ownEvents:()=>[{type:'subagent/descriptor',data:{label:roleId+' · slim-task:x'}}]}};

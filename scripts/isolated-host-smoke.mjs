@@ -120,7 +120,7 @@ async function runOrdinaryTurns(ctx, registry, scopeOf, LlmAdapter, configFile, 
     if (late) writeRolePins(configFile,flash); // Do not re-resolve the captured role tools.
     let seq = 0;
     const invoke = (role, override = {}) => tools.executable('subagent_' + role,scopeOf(parent.ctx),toolSet).execute({
-      name:role + '-' + (++seq), description:'Check fixture', prompt:'Return the fixture marker.', ...override
+      name:role + '-' + (++seq), description:'Check fixture', prompt:'Return the fixture marker.', skillTask:{skill:'',goal:'',acceptance:'',allowedTools:[]}, ...override
     }, {agent:parent,signal,toolSet});
     const check = async (role,expected,effort) => {
       const before = children.length, calls = dispatched.length;

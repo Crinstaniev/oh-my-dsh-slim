@@ -4,6 +4,11 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.8] - 2026-12-09
+
+### Fixed
+- 修复普通角色委派和 Fixer Relay 调用携带完整空白 Skill 卡时的模式误判。有效任务仍按原有参数、审批和模型权限执行。
+
 ## [0.9.0-cost.7] - 2026-12-09
 
 ### Changed

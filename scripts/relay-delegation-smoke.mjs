@@ -28,7 +28,7 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     agent.session.append('subagent/model-selection-policy',{allowedModels:[worker]});
     toolSet=await tools.resolve({agent,signal,modelSelection:parentRoute});
     const args={action:'exec',machine:'fixture',command:'fixture-status',purpose:'Read synthetic status'};
-    const invoke=async(card=args)=> (await tools.execute({calls:[{type:'tool-call',id:randomUUID(),name:'subagent_fixer',arguments:JSON.stringify({relayTask:card})}],agent,toolSet,signal})).results[0].result;
+    const invoke=async(card=args)=> (await tools.execute({calls:[{type:'tool-call',id:randomUUID(),name:'subagent_fixer',arguments:JSON.stringify(card.action === 'exec' ? {prompt:'',description:'',name:'',cwd:'',skillTask:{skill:'',goal:'',acceptance:'',allowedTools:[]},relayTask:{...card,local:'',remote:''}} : {relayTask:card})}],agent,toolSet,signal})).results[0].result;
     const first=await invoke(); assert.match(JSON.stringify(first),/NATIVE_TEST_RECEIPT/); assert.deepEqual(received,[{owner:agent.id,args}]);
     deny=true;const second=await invoke();assert.doesNotMatch(JSON.stringify(second),/NATIVE_TEST_RECEIPT/); assert.equal(received.length,1);assert.deepEqual(gates,[agent.id,agent.id]);
     deny=false;

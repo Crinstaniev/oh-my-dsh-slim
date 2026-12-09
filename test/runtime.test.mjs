@@ -292,7 +292,7 @@ test('caller-awaited role task receipts do not create background settlement remi
 
 test('rc.2 direct running inventory stays active then late settle notice removes it', async () => {
   const harness = earlyCloseHarness([{ id: childId, kind: 'child', parentId, depth: 1, activity: 'running' }]);
-  const exec = { name: 'subagent_explorer', agent: harness.agent, arguments: { description: 'Search files' } };
+  const exec = { name: 'subagent_explorer', agent: harness.agent, arguments: { description: 'Search files', prompt:'Inspect fixture', skillTask:{skill:'',goal:'',acceptance:'',allowedTools:[]} } };
   await harness.handlers.get('tools/pre-execute')(exec, async () => {});
   const decision = await harness.handlers.get('tools/post-execute')(exec, { content: [{ type: 'text', text: 'started subagent ' + childId }] }, async () => {});
   assert.equal(decision.additionalContexts[0].source.kind, 'oh-my-dsh-slim/early-close-context');

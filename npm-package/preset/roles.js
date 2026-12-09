@@ -49,6 +49,7 @@ export const name = 'omds-role-subagent';
  */
 import { TASK_ROLE_IDS } from './role-ids.js';
 import { skillTaskParameters } from './skill-child-policy.js';
+import { roleTaskKind, normalizeRoleCall } from './role-task-mode.js';
 import { executeRoleSkill } from './skill-exec.js';
 import { executeRoleRelay, relayTaskParameters } from './relay-exec.js';
 
@@ -453,8 +454,7 @@ export function fitFilterToKnown(filter, known) {
 // its original required arguments. Older shapes retain ordinary delegation
 // unchanged (they cannot attest the bounded native execution contract).
 export function withRoleTasks(tool, roleId, handlers = {}) {
-  const kinds = ['skillTask','relayTask'];
-  const taskKind = args => kinds.find(k => args && Object.hasOwn(args,k));
+  const taskKind = roleTaskKind;
   const available = TASK_ROLE_IDS.includes(roleId) && tool.parameters?.type === 'object' &&
     tool.parameters.properties?.prompt && tool.output?.schema && handlers.skillTask;
   const allowed = available ? {skillTask:skillTaskParameters(roleId),
@@ -474,8 +474,14 @@ export function withRoleTasks(tool, roleId, handlers = {}) {
     isConcurrencySafe:args=>!taskKind(args) && (tool.isConcurrencySafe?.(args) ?? false),
   } : {}),
     execute(args,exec) {
+      const originalArgs = args;
+      if (available) args = normalizeRoleCall(args,props);
       const kind=taskKind(args);
       if (!kind) {
+        if (available && Object.hasOwn(originalArgs ?? {},'skillTask') &&
+            !['prompt','description'].every(k => typeof args?.[k] === 'string' && args[k].trim())) {
+          throw new Error('Empty skillTask: supply a named Skill or an ordinary prompt and description.');
+        }
         // Structured calls omit stock fields; ordinary calls still require every
         // field from the original host schema before a child can be created.
         if (available) for (const key of tool.parameters.required ?? []) {
@@ -484,7 +490,7 @@ export function withRoleTasks(tool, roleId, handlers = {}) {
         return tool.execute(args,exec);
       }
       if (!Object.hasOwn(allowed,kind)) throw new Error(kind+' is not supported by this role or host');
-      if (Reflect.ownKeys(args).length!==1) throw new Error('Pass only '+kind+', without other task or stock arguments');
+      if (Reflect.ownKeys(args).length!==1) throw new Error('Pass only '+kind+'. Choose one mode: ordinary prompt + description, skillTask alone, or Fixer relayTask alone. Omit unused fields.');
       return handlers[kind](args[kind],exec);
     }};
 }
