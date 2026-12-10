@@ -64,9 +64,10 @@ test('the parent authorizes a scope, not one command',()=>{
   const sealed=relayScopeContract(scope);
   assert.deepEqual({...sealed},{...scope,keepSession:false});assert.ok(Object.isFrozen(sealed)&&Object.isFrozen(sealed.machines)&&Object.isFrozen(sealed.actions));
   const {maxCalls, ...noBudget} = scope;
-  assert.equal(relayScopeContract(noBudget).maxCalls,20);
+  assert.equal(relayScopeContract(noBudget).maxCalls,50,'the default budget is larger than one debugging session');
+  assert.equal(relayScopeContract({...noBudget,maxCalls:500}).maxCalls,500,'the ceiling is reachable');
   for(const args of [null,[],{...scope,actions:[]},{...scope,actions:['save']},{...scope,machines:[]},{...scope,machines:['root@host']},
-    {...scope,machines:['a','a']},{...scope,goal:''},{...scope,maxCalls:0},{...scope,maxCalls:101},{...scope,maxCalls:1.5},{...scope,sn:'x'},{...scope,command:'pwd'}])
+    {...scope,machines:['a','a']},{...scope,goal:''},{...scope,maxCalls:0},{...scope,maxCalls:501},{...scope,maxCalls:1.5},{...scope,sn:'x'},{...scope,command:'pwd'}])
     assert.throws(()=>relayScopeContract(args));
   // A legacy single card stays accepted as a one-call scope.
   const legacy=relayScopeContract(card);

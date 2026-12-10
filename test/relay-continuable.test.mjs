@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { relayScopeContract, runRelayDelegation, installRelayChild, markRelayConfined, isRelayChild, resumeRelaySession, revokeRelaySession, relaySessionState } from '../npm-package/preset/relay-exec.js';
+import { relayScopeContract, runRelayDelegation, installRelayChild, markRelayConfined, isRelayChild, resumeRelaySession, revokeRelaySession, extendRelaySession, relaySessionState, RELAY_CALL_CAP } from '../npm-package/preset/relay-exec.js';
 import { confineRelayExecutor } from '../npm-package/preset/role-composition.js';
 
 const scope = {machines:['fixture-runner'],actions:['exec','put','get'],goal:'Inspect the build',acceptance:'Report the state',maxCalls:3};
@@ -105,6 +105,40 @@ test('a follow-up the host cannot resume fails loudly instead of reporting succe
   await assert.rejects(resumeRelaySession(first.childId,{goal:'Continue',acceptance:'Report'},f.exec,f.deps),/did not resume the kept session/);
   assert.equal(f.state.sent.length,1,'the host accepted the message before the check');
   assert.equal(relaySessionState(first.childId).used,0);
+});
+
+test('the parent may raise one kept session budget, upward only and never past the ceiling',async()=>{
+  const f=fixture();
+  const kept=JSON.parse(await f.run({...scope,keepSession:true}));   // budget 3
+  markRelayConfined(f.state.agent);
+  for (let i=0;i<3;i++) await f.state.call({action:'exec',machine:'fixture-runner',purpose:'p',command:'pwd'});
+  await assert.rejects(f.state.call({action:'exec',machine:'fixture-runner',purpose:'p',command:'pwd'}),/budget exhausted \(3\)/);
+  await assert.rejects(resumeRelaySession(kept.childId,{goal:'g',acceptance:'a'},f.exec,f.deps),/budget exhausted \(3\).*relayExtend/);
+
+  const raised=JSON.parse(extendRelaySession(kept.childId,{maxCalls:5},'parent'));
+  assert.deepEqual([raised.maxCalls,raised.used,raised.remaining,raised.extensions],[5,3,2,1]);
+  assert.deepEqual([relaySessionState(kept.childId).maxCalls,relaySessionState(kept.childId).exhausted],[5,false]);
+  // The same child may now continue: the extension applies to the live session.
+  assert.match(await f.state.call({action:'exec',machine:'fixture-runner',purpose:'p',command:'pwd'}),/done/);
+  assert.deepEqual([relaySessionState(kept.childId).used,relaySessionState(kept.childId).remaining],[4,1]);
+
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:5},'parent'),/raise the total above 5/);
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:2},'parent'),/raise the total above 5/);
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:RELAY_CALL_CAP+1},'parent'),/ceiling/);
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:6.5},'parent'),/integer/);
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:6,extra:true},'parent'),/integer/);
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:6},'someone-else'),/not the owning parent/);
+  // Machines and actions are never widened by an extension.
+  assert.deepEqual([relaySessionState(kept.childId).machines,relaySessionState(kept.childId).actions],[['fixture-runner'],['exec','put','get']]);
+  assert.throws(()=>extendRelaySession('missing-child',{maxCalls:6},'parent'),/No live relay session/);
+  revokeRelaySession(kept.childId,'parent');
+  assert.throws(()=>extendRelaySession(kept.childId,{maxCalls:9},'parent'),/No live relay session/);
+});
+
+test('a one-shot scope cannot be extended: there is no session to raise',async()=>{
+  const f=fixture();
+  const once=JSON.parse(await f.run({...scope,maxCalls:1}));
+  assert.throws(()=>extendRelaySession(once.childId,{maxCalls:9},'parent'),/No live relay session/);
 });
 
 test('only the owning parent may resume or revoke, and a one-shot scope stays one-shot',async()=>{

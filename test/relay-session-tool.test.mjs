@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withRoleTasks } from '../npm-package/preset/roles.js';
-import { resumeRoleRelay, statusRoleRelay, revokeRoleRelay, runRelayDelegation, installRelayChild, markRelayConfined } from '../npm-package/preset/relay-exec.js';
+import { resumeRoleRelay, statusRoleRelay, revokeRoleRelay, extendRoleRelay, runRelayDelegation, installRelayChild, markRelayConfined } from '../npm-package/preset/relay-exec.js';
 import { confineRelayExecutor } from '../npm-package/preset/role-composition.js';
 
 test('the parent drives a kept session through the fixer tool', async () => {
@@ -48,9 +48,10 @@ test('the parent drives a kept session through the fixer tool', async () => {
     relayResume: (task, e) => resumeRoleRelay(ctx, role, task, e),
     relayStatus: (task) => statusRoleRelay(ctx, role, task),
     relayRevoke: (task, e) => revokeRoleRelay(ctx, role, task, e),
+    relayExtend: (task, e) => extendRoleRelay(ctx, role, task, e),
   };
   const tool = withRoleTasks(stock, 'fixer', handlers);
-  for (const key of ['relayTask', 'relayResume', 'relayStatus', 'relayRevoke']) assert.ok(tool.parameters.properties[key], 'exposes ' + key);
+  for (const key of ['relayTask', 'relayResume', 'relayStatus', 'relayRevoke', 'relayExtend']) assert.ok(tool.parameters.properties[key], 'exposes ' + key);
 
   const created = JSON.parse(await tool.execute({ relayTask: { machines: ['box'], actions: ['exec'], goal: 'g', acceptance: 'a', maxCalls: 2, keepSession: true } }, exec));
   assert.deepEqual([created.keepSession, created.disposed, created.used, created.remaining], [true, false, 0, 2]);
@@ -63,10 +64,17 @@ test('the parent drives a kept session through the fixer tool', async () => {
   assert.deepEqual([resumed.childId, resumed.used, resumed.remaining, resumed.sent], [created.childId, 1, 1, 1]);
   assert.deepEqual(state.sent, [created.childId]);
 
+  // The parent raises this session's total, then the same session keeps going.
+  const extended = JSON.parse(await tool.execute({ relayExtend: { childId: created.childId, maxCalls: 6 } }, exec));
+  assert.deepEqual([extended.maxCalls, extended.used, extended.remaining, extended.extensions], [6, 1, 5, 1]);
+  const afterExtend = JSON.parse(await tool.execute({ relayStatus: { childId: created.childId } }, exec));
+  assert.deepEqual([afterExtend.maxCalls, afterExtend.remaining], [6, 5]);
+
   const revoked = JSON.parse(await tool.execute({ relayRevoke: { childId: created.childId } }, exec));
   assert.deepEqual([revoked.revoked, revoked.used], [true, 1]);
   // Status and revoke are synchronous; a resume returns a promise.
   assert.throws(() => tool.execute({ relayStatus: { childId: created.childId } }, exec), /No live relay session/);
   await assert.rejects(tool.execute({ relayResume: { childId: created.childId, goal: 'g', acceptance: 'a' } }, exec), /No live relay session/);
+  assert.throws(() => tool.execute({ relayExtend: { childId: created.childId, maxCalls: 9 } }, exec), /No live relay session/);
   assert.equal(state.disposed, 0, 'revoke never disposes a session the host owns');
 });

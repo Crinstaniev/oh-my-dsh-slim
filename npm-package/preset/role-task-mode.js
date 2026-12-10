@@ -32,5 +32,6 @@ export function relaySessionKind(args) {
   if (!args || typeof args !== 'object') return undefined;
   if (Object.hasOwn(args,'relayResume')) return 'relayResume';
   if (Object.hasOwn(args,'relayStatus')) return 'relayStatus';
+  if (Object.hasOwn(args,'relayExtend')) return 'relayExtend';
   if (Object.hasOwn(args,'relayRevoke')) return 'relayRevoke';
 }

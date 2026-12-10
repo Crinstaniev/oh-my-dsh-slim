@@ -4,6 +4,14 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.11] - 2026-12-09
+
+### Changed
+- Relay 会话的默认调用预算由 20 提到 50，硬上限由 100 提到 500；预算按子会话累计，不是每轮重置。
+
+### Added
+- `relayExtend`：主 Agent 可提高某个保留会话的总调用预算。只能向上、不可超过上限，机器与操作类型不会被放宽，每次提升都记录次数。
+
 ## [0.9.0-cost.10] - 2026-12-09
 
 ### Added

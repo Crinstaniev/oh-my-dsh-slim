@@ -21,8 +21,9 @@ const legacyMarker = 'relay · slim-exec:';
 const labelFor = id => marker + id;
 
 export const RELAY_ACTIONS = Object.freeze(['exec','put','get']);
-export const RELAY_DEFAULT_MAX_CALLS = 20;
-const RELAY_CALL_CAP = 100;
+export const RELAY_DEFAULT_MAX_CALLS = 50;
+// The parent may raise a kept session's total, never beyond this ceiling.
+export const RELAY_CALL_CAP = 500;
 
 // Call ids this module issues to the child's own native relay tool. The child
 // guard admits one only while it is listed here, and consuming it removes it,
@@ -63,6 +64,13 @@ export const relayRevokeParameters = {
   properties:{childId:{type:'string'}},
 };
 
+export const relayExtendParameters = {
+  type:'object', additionalProperties:false, required:['childId','maxCalls'],
+  description:'Raise a kept relay session total call budget. Only upward, never above the ceiling; machines and actions stay exactly as authorized.',
+  properties:{childId:{type:'string',description:'childId of the kept session.'},
+    maxCalls:{type:'number',description:'The NEW total for the whole session, greater than the current total.'}},
+};
+
 export const relayTaskParameters = {
   type:'object', additionalProperties:false, required:['machines','actions','goal','acceptance'],
   description:'Authorize one autonomous relay session: the pinned Fixer child runs as many saved-machine exec/put/get calls as the goal needs, inside these machines and actions only. Native approval, trust and grants still decide every call; a hard denial ends the work.',
@@ -71,7 +79,7 @@ export const relayTaskParameters = {
     actions:{type:'array',items:{type:'string',enum:[...RELAY_ACTIONS]},description:'Allowed operation kinds.'},
     goal:{type:'string',description:'What the child must achieve.'},
     acceptance:{type:'string',description:'Evidence that closes the task.'},
-    maxCalls:{type:'number',description:'Upper bound on remote calls (default 20, maximum 100).'},
+    maxCalls:{type:'number',description:'Upper bound on remote calls for the whole session, all turns included (default 50, maximum 500). A later relayExtend may raise it.'},
     keepSession:{type:'boolean',description:'Keep the child session alive after this turn so a later relayResume can continue inside the same scope and budget. Default false.'},
   },
 };
@@ -145,7 +153,10 @@ export async function runRelayDelegation(args, exec, {runtime, scopeOf, defineTo
   const childId = randomUUID();
   const taken = contract.machines.filter(name => busyAliases.has(name));
   if (taken.length) throw new Error('Relay alias already has an active delegated task: '+taken.join(', '));
-  const binding = { parentId:parent.id, options, defineTool, contract, calls:[], pin, revoked:false };
+  // The frozen contract fixes machines and actions; the budget is the one field a
+  // later parent-only extension may raise, so it lives on the binding.
+  const binding = { parentId:parent.id, options, defineTool, contract, calls:[], pin, revoked:false,
+    budget:contract.maxCalls, extensions:[] };
   let report, failure;
   for (const name of contract.machines) busyAliases.add(name);
   pending.set(childId,binding);
@@ -163,8 +174,8 @@ export async function runRelayDelegation(args, exec, {runtime, scopeOf, defineTo
   }
   const kept = contract.keepSession && !failure;
   return JSON.stringify({childId,roleId:'fixer',provider:options.provider,model:options.model,
-    machines:contract.machines,actions:contract.actions,maxCalls:contract.maxCalls,used:binding.calls.length,
-    remaining:Math.max(0,contract.maxCalls-binding.calls.length),keepSession:kept,disposed:!kept,
+    machines:contract.machines,actions:contract.actions,maxCalls:binding.budget,used:binding.calls.length,
+    remaining:Math.max(0,binding.budget-binding.calls.length),keepSession:kept,disposed:!kept,
     calls:binding.calls,state:failure?'worker-failed':binding.calls.length?'worker-completed':'no-calls',
     ...(failure?{error:failure}:{}),workerReport:report?.slice(0,10000)??'',retry:false});
 }
@@ -207,9 +218,9 @@ export function relaySessionState(childId) {
   const b = sessions.get(childId);
   if (!b || b.revoked) return undefined;
   return {childId, machines:[...b.contract.machines], actions:[...b.contract.actions],
-    maxCalls:b.contract.maxCalls, used:b.calls.length,
-    remaining:Math.max(0,b.contract.maxCalls-b.calls.length),
-    exhausted:b.calls.length >= b.contract.maxCalls};
+    maxCalls:b.budget, used:b.calls.length,
+    remaining:Math.max(0,b.budget-b.calls.length),
+    exhausted:b.calls.length >= b.budget, extensions:b.extensions.length};
 }
 
 function ownedSession(childId, parentId) {
@@ -229,11 +240,11 @@ export async function resumeRelaySession(childId, followUp, exec, deps) {
   const b = ownedSession(childId, parent.id);
   if (!exact(followUp, ['goal','acceptance']) || !boundedText(followUp?.goal) || !boundedText(followUp?.acceptance))
     throw new Error('Expected a follow-up goal and acceptance');
-  if (b.calls.length >= b.contract.maxCalls) throw new Error('Relay session budget exhausted ('+b.contract.maxCalls+')');
+  if (b.calls.length >= b.budget) throw new Error('Relay session budget exhausted ('+b.budget+'); call relayExtend for a larger total');
   if (JSON.stringify(b.pin()) !== JSON.stringify(b.options)) throw new Error('Relay admission or pin changed');
   const message = 'Continue the same authorized relay scope. New goal: '+JSON.stringify(followUp.goal)+
     ' Acceptance: '+JSON.stringify(followUp.acceptance)+'. Scope unchanged: '+JSON.stringify(b.contract)+
-    '. Remaining calls: '+(b.contract.maxCalls-b.calls.length)+'. Never leave the scope.';
+    '. Remaining calls: '+(b.budget-b.calls.length)+'. Never leave the scope.';
   // An idle kept session needs a QUEUED turn: sendMessage steers a running child
   // only. The host service exposes that as prompt({delivery:'queue'}), which
   // restores the persisted child and starts a new turn; a host without it falls
@@ -246,8 +257,8 @@ export async function resumeRelaySession(childId, followUp, exec, deps) {
   if (!woken?.whenIdle) throw new Error('Relay follow-up was accepted but this host did not resume the kept session; nothing ran');
   await woken.whenIdle();
   return JSON.stringify({childId, roleId:'fixer', provider:b.options.provider, model:b.options.model,
-    machines:b.contract.machines, actions:b.contract.actions, maxCalls:b.contract.maxCalls,
-    used:b.calls.length, remaining:Math.max(0,b.contract.maxCalls-b.calls.length),
+    machines:b.contract.machines, actions:b.contract.actions, maxCalls:b.budget,
+    used:b.calls.length, remaining:Math.max(0,b.budget-b.calls.length),
     sent:1, messageId, calls:b.calls, retry:false});
 }
 
@@ -263,6 +274,23 @@ export function revokeRelaySession(childId, parentId) {
   sessions.delete(childId);
   pending.delete(childId);
   return {childId, revoked:true, used:b.calls.length};
+}
+
+/**
+ * Raise one kept session's TOTAL call budget. Only the owning parent may ask,
+ * only upward, and never past the ceiling: machines and actions stay exactly as
+ * the original authorization fixed them, and every extension is recorded.
+ */
+export function extendRelaySession(childId, request, parentId) {
+  const b = ownedSession(childId, parentId);
+  if (!exact(request, ['maxCalls']) || !Number.isSafeInteger(request?.maxCalls))
+    throw new Error('Expected an extension maxCalls integer');
+  if (request.maxCalls <= b.budget) throw new Error('Relay extension must raise the total above '+b.budget);
+  if (request.maxCalls > RELAY_CALL_CAP) throw new Error('Relay extension exceeds the ceiling '+RELAY_CALL_CAP);
+  b.extensions.push({from:b.budget, to:request.maxCalls});
+  b.budget = request.maxCalls;
+  return JSON.stringify({childId, maxCalls:b.budget, used:b.calls.length,
+    remaining:Math.max(0,b.budget-b.calls.length), extensions:b.extensions.length, retry:false});
 }
 
 export function markRelayConfined(agent) {
@@ -309,7 +337,7 @@ export function installRelayChild(agent, _ctx, scopeOf) {
       const op = relayContract(args);
       if (!live.contract.machines.includes(op.machine)) throw new Error('Machine outside the authorized relay scope: '+op.machine);
       if (!live.contract.actions.includes(op.action)) throw new Error('Action outside the authorized relay scope: '+op.action);
-      if (live.calls.length >= live.contract.maxCalls) throw new Error('Relay call budget exhausted ('+live.contract.maxCalls+')');
+      if (live.calls.length >= live.budget) throw new Error('Relay call budget exhausted ('+live.budget+'); report it instead of retrying');
       if (JSON.stringify(live.pin()) !== JSON.stringify(live.options)) throw new Error('Relay admission or pin changed');
       checkChildRoute(agent,live.options);
       const id = randomUUID();
@@ -370,6 +398,12 @@ export function statusRoleRelay(ctx, role, task) {
   const state = relaySessionState(task?.childId);
   if (!state) throw new Error('No live relay session for ' + task?.childId);
   return JSON.stringify({ ...state, retry: false });
+}
+
+/** Raise a kept session's total budget; the authorized scope never changes. */
+export function extendRoleRelay(ctx, role, task, exec) {
+  requireFixer(role);
+  return extendRelaySession(task?.childId, { maxCalls: task?.maxCalls }, exec?.agent?.id);
 }
 
 /** End a kept session now. */

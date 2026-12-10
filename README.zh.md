@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.10 · 异构路由开发版 · 基于 Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.11 · 异构路由开发版 · 基于 Slim 0.8.10**
 
 **Skill 委派：** Explorer、Fixer、Librarian、Oracle 和 Designer 都可接收 `skillTask`。主代理指定 Skill、目标、验收和工具；所选角色沿用自己的模型绑定，在子会话加载并执行。参见[现有角色执行 Skill](docs/skill-delegation.md)。
 

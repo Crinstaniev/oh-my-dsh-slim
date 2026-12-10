@@ -58,16 +58,20 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     const before=received.length;
     const outside=await receiptOf({relayTask:{...scope,machines:['other-box'],maxCalls:1}});
     assert.equal(outside.used,0);assert.equal(received.length,before);
-    // A kept session is created, queryable and revocable here. Waking an idle
-    // child for a later turn is a host capability this build does not provide,
-    // so the unit suite owns that path and this smoke asserts what the host can do.
+    // A kept session spends its whole budget in the first turn, so the parent has
+    // to raise it before a follow-up can run.
     steps.clear(); keptSession=true;
-    const kept=await receiptOf({relayTask:{...scope,maxCalls:5,keepSession:true}});
-    assert.deepEqual([kept.keepSession,kept.disposed,kept.used,kept.remaining],[true,false,3,2]);
-    const status=await receiptOf({relayStatus:{childId:kept.childId}});
-    assert.deepEqual([status.machines,status.actions,status.maxCalls,status.used,status.remaining],[['fixture'],['exec','put','get'],5,3,2]);
-    // The follow-up must wake the kept child for one more operation inside the
-    // same scope and remaining budget.
+    const kept=await receiptOf({relayTask:{...scope,maxCalls:3,keepSession:true}});
+    assert.deepEqual([kept.keepSession,kept.disposed,kept.used,kept.remaining],[true,false,3,0]);
+    const spent=await receiptOf({relayStatus:{childId:kept.childId}});
+    assert.deepEqual([spent.machines,spent.actions,spent.maxCalls,spent.used,spent.remaining,spent.exhausted],[['fixture'],['exec','put','get'],3,3,0,true]);
+    // An exhausted session cannot be resumed; the receipt says to extend it.
+    const refusal=await invoke({relayResume:{childId:kept.childId,goal:'Run the last step',acceptance:'All settled'}});
+    assert.match(JSON.stringify(refusal),/budget exhausted.*relayExtend/);
+    assert.equal(received.length,6,'an exhausted session dispatches nothing');
+    const raised=await receiptOf({relayExtend:{childId:kept.childId,maxCalls:4}});
+    assert.deepEqual([raised.maxCalls,raised.used,raised.remaining,raised.extensions],[4,3,1,1]);
+    // Now the follow-up runs that one extra operation in the same session.
     const beforeResume=received.length;
     followUp=true;
     // The restored child resumes its own step counter from the turn it left.
@@ -77,9 +81,9 @@ export async function runRelaySmoke(ctx,registry,scopeOf,LlmAdapter) {
     assert.equal(received.length,beforeResume+1,'the follow-up ran one more native call');
     assert.deepEqual(received.at(-1).args,{action:'exec',machine:'fixture',command:'fixture-final',purpose:'Confirm the follow-up turn'});
     const afterResume=await receiptOf({relayStatus:{childId:kept.childId}});
-    assert.deepEqual([afterResume.used,afterResume.remaining],[4,1]);
+    assert.deepEqual([afterResume.used,afterResume.remaining,afterResume.exhausted],[4,0,true]);
     const revoked=await receiptOf({relayRevoke:{childId:kept.childId}});
     assert.deepEqual([revoked.revoked,revoked.used],[true,4]);
-    console.log('ISOLATED_RELAY_PASS: one pinned Fixer child ran three scoped exec/put/get calls in its own session; a kept session was woken for a follow-up turn inside the same scope and then revoked; native gate denial and out-of-scope machine preserved; no network');
+    console.log('ISOLATED_RELAY_PASS: one pinned Fixer child ran three scoped exec/put/get calls in its own session; an exhausted kept session refused a resume, was extended by the parent, then ran its follow-up turn; native gate denial and out-of-scope machine preserved; no network');
   } finally {toolSet?.dispose();await handle?.dispose();for(const fn of dispose.reverse())fn();}
 }
