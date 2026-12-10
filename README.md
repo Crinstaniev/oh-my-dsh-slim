@@ -1,6 +1,6 @@
 # oh-my-dsh-slim
 
-**oh-my-dsh-slim · 0.9.0-cost.11 · Cost-aware fork · based on Slim 0.8.10**
+**oh-my-dsh-slim · 0.9.0-cost.12 · Cost-aware fork · based on Slim 0.8.10**
 
 **Skill delegation:** Explorer, Fixer, Librarian, Oracle and Designer accept a structured `skillTask`. The chosen role uses its existing model pin, loads the named Skill natively and works within its tool ceiling. See the [operator guide](docs/skill-delegation.md).
 

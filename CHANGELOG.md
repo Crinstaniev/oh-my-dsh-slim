@@ -4,6 +4,11 @@ All notable changes to oh-my-dsh-slim. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions match npm
 package releases where applicable.
 
+## [0.9.0-cost.12] - 2026-12-09
+
+### Changed
+- 子代理的 Relay 任务提示词直接列出原生插件会拦截的命令形态：需要文件参数的过滤器、`tail -f` 跟随模式、`docker exec -i`、交互式程序、裸解释器 REPL、超长命令，以及 put/get 的本机与远端路径边界。真实使用数据里约五分之一的远端调用曾因这些拦截而空转。
+
 ## [0.9.0-cost.11] - 2026-12-09
 
 ### Changed

@@ -15,6 +15,7 @@ function fixture() {
     executable(name,sc,set) {assert.equal(name,'relay_onboard');return {};},
   },subagents:{resolveMaxDepth:()=>1,
     async startActivation(spec) {
+      state.prompt = (spec.prompt ?? []).map(b => b.text ?? '').join('\n');
       let definition, guard;
       const toolSet = {owner:spec.childId};
       const tools = {
@@ -107,6 +108,16 @@ test('a follow-up the host cannot resume fails loudly instead of reporting succe
   assert.equal(relaySessionState(first.childId).used,0);
 });
 
+test('the child prompt states the remote session rules the plugin enforces', async () => {
+  const f = fixture();
+  await f.run({ ...scope, keepSession: true });
+  const prompt = f.state.prompt;
+  for (const phrase of ['< /dev/null', 'tail -f', 'docker exec -i', 'top -b -n1', '-c or -e', '2000', 'relay-inbox']) {
+    assert.ok(prompt.includes(phrase), 'prompt names ' + phrase);
+  }
+  assert.ok(prompt.includes('Scope:'), 'the authorized scope still travels with the rules');
+  assert.ok(prompt.length < 2600, 'the prompt stays small: ' + prompt.length);
+});
 test('the parent may raise one kept session budget, upward only and never past the ceiling',async()=>{
   const f=fixture();
   const kept=JSON.parse(await f.run({...scope,keepSession:true}));   // budget 3
